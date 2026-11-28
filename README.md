@@ -9,7 +9,7 @@ The **Imperata** kit: a supervised, evidence-driven development workflow for **C
 
 *Imperata* is Latin for "the orders given": the agents carry out what you decide.
 
-**Kit 1.0.0**
+**Kit 1.1.0**
 
 <p align="center"><img src="docs/images/art-team.webp" alt="A drafting sheet on a blueprint board: a person points at a board of cards while a tall robot with a baton leads six small robots, each carrying one tool of its trade" width="760"></p>
 
@@ -22,7 +22,7 @@ The **Imperata** kit: a supervised, evidence-driven development workflow for **C
 You need Node 20 or later, git, and Claude Code or VS Code with GitHub Copilot. Clone this repository once, in a folder of its own, at a release:
 
 ```bash
-git clone --branch v1.0.0 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
+git clone --branch v1.1.0 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
 ```
 
 To check that the clone is the published release, built and signed by this repository's release workflow, see [Verify a release](SECURITY.md#verify-a-release).

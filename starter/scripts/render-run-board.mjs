@@ -223,6 +223,7 @@ function boardMessages() {
     'check.title': 'Check before you decide', 'check.notice': 'Worth a look',
     'dec.progress': (p) => `${p.done} of ${p.total} answered`, 'dec.progressHint': 'needed before the next gate', 'dec.allDone': 'Every question needed now has an answer. Send them when you are ready.',
     'dec.now': (p) => `Decide now — needed before ${p.gate}`, 'dec.unsorted': 'Open, no gate named', 'dec.open': 'Open questions', 'dec.later': 'Can wait — needed at a later gate', 'dec.decided': (p) => `Decided (${p.n})`,
+    'hist.title': (p) => `Gate decisions (${p.n})`, 'hist.approved': 'Approved', 'hist.accepted': 'Accepted', 'hist.requested': 'Changes requested', 'hist.notCurrent': 'Not in force now: a later decision replaced it, or the gate is no longer passed.', 'hist.changed': (p) => `The documents changed after this approval; they are now ${p.now}.`, 'hist.hint': 'What you decided at each human gate, oldest first, with the version of the documents you decided on.', 'col.gate': 'Gate', 'col.version': 'Version', 'col.record': 'Record',
     'dec.none': 'No open question.', 'dec.noLog': 'No clarification log yet.', 'dec.expandAll': 'Expand all', 'dec.collapseAll': 'Collapse all', 'dec.keys': 'Tip: keys 1–9 choose an option in the open card.',
     'q.why': 'Why it matters', 'q.affects': 'Affects', 'q.decider': 'Decider', 'q.needed': (p) => `Needed before ${p.gate}`, 'q.late': 'gate already passed', 'q.note': 'Note', 'q.recommended': 'Recommended', 'q.recNote': 'Recommended, not a decision', 'q.own': 'Write my own answer', 'q.ownPh': 'Your decision, in your own words', 'q.answered': 'Answered', 'q.sent': (p) => `Sent ${p.at}`, 'q.sentWait': 'waiting for the Orchestrator to record it', 'q.change': 'Choose again only to change it.', 'q.options': 'Options',
     'sent.files': 'Sent from the board, not yet recorded:',
@@ -686,7 +687,7 @@ function loadRun(dir) {
       const gateLines = new Map();
       for (const g of text.matchAll(GATE_LINE)) gateLines.set(g[1], { verdict: g[2], rest: g[3].trim() });
       // Recorded once the Orchestrator cites the file: in clarification.md for decisions, in run.json for a gate approval.
-      decisionFiles.push({ name, path: relPath(join(decisionsDir, name)), at: (text.match(/^- Sent at:\s*(\S+)/m) || [])[1] || '', lines, gateLines, recorded: clarText.includes(name) || manifestText.includes(name) });
+      decisionFiles.push({ name, path: relPath(join(decisionsDir, name)), at: (text.match(/^- Sent at:\s*(\S+)/m) || [])[1] || '', owner: (text.match(/\bas owner \(([^)\n]+)\)/) || [])[1] || '', lines, gateLines, recorded: clarText.includes(name) || manifestText.includes(name) });
     }
     for (const f of decisionFiles.filter((x) => !x.recorded)) {
       for (const q of clar.questions) if (q.open && f.lines.has(q.id)) q.sent = { value: f.lines.get(q.id), at: f.at, file: f.name };
@@ -762,6 +763,34 @@ function loadRun(dir) {
   }
   const sentGates = new Map();
   for (const f of decisionFiles.filter((x) => !x.recorded)) for (const [g, v] of f.gateLines) sentGates.set(g, { ...v, at: f.at, file: f.name });
+  // Every decision on a human gate that is on record, oldest first: each reply line the Orchestrator recorded, and
+  // each approval in the manifest, with the version of the documents it names and the owner's comment. Seen on the
+  // board: once a gate passed, its approval card was gone, and the owner could not look back at what they had
+  // approved, at which version, or what they had asked to change before.
+  const versionOf = (rest) => {
+    const x = String(rest || '').match(/^`?([^\s`@]+@[0-9a-f]{12})`?(?:\s*[—–-]+\s*(.*))?$/);
+    return x ? { version: x[1], comment: (x[2] || '').trim() } : { version: '', comment: String(rest || '').replace(/^[—–-]+\s*/, '').trim() };
+  };
+  const gateHistory = [];
+  for (const f of decisionFiles.filter((x) => x.recorded)) {
+    for (const [g, v] of f.gateLines) gateHistory.push({ gate: g, verdict: v.verdict, ...versionOf(v.rest), by: f.owner, at: f.at, record: f.path, current: false });
+  }
+  for (const gate of Object.keys(GATE_DOCS)) {
+    const rec = m.approvals?.[gate];
+    if (!rec || typeof rec !== 'object') continue;
+    const passed = m.gateResults?.[gate] === 'PASSED';
+    const where = rec.kind === 'pull-request' ? rec.prUrl : rec.recordPath;
+    // The approval names its record: the reply line in that file is this approval, not an earlier decision.
+    let e = gateHistory.find((x) => x.gate === gate && x.verdict === 'APPROVE' && x.record === where);
+    if (!e) {
+      const said = rec.kind === 'local-record' && typeof rec.recordPath === 'string'
+        ? [...(read(rec.recordPath) || '').matchAll(new RegExp(`\\b${gate}:[ \\t]*APPROVE[ \\t]+(.*)$`, 'gm'))].pop() : null;
+      e = { gate, verdict: 'APPROVE', ...versionOf(said ? said[1] : ''), record: typeof where === 'string' ? where : '' };
+      gateHistory.push(e);
+    }
+    Object.assign(e, { by: rec.by || e.by || '', at: rec.at || e.at || '', kind: rec.kind || '', current: passed, changed: passed && staleApprovals[gate] ? staleApprovals[gate].now : '' });
+  }
+  gateHistory.sort((a, b) => String(a.at).localeCompare(String(b.at)) || GATES.indexOf(a.gate) - GATES.indexOf(b.gate));
   const artifacts = Object.entries(ap).map(([key, p]) => ({ key, path: typeof p === 'string' && p ? p : null, exists: typeof p === 'string' && p ? existsSync(resolve(root, p)) : false }));
   const gates = {};
   for (const g of GATES) gates[g] = m.gateResults?.[g] || 'MISSING';
@@ -792,6 +821,7 @@ function loadRun(dir) {
     gateVersions,
     staleApprovals,
     sentGates,
+    gateHistory,
     clarificationPath: path('clarification', 'clarification.md'),
     tasks,
     hasPlan: Boolean(planPath && existsSync(resolve(root, planPath))),
@@ -1153,6 +1183,17 @@ function renderMd(r, v) {
     for (const q of v.decided) L.push(`| ${cell(q.id)} | ${cell(clip(q.decision, 220))} | ${cell(q.by)} | ${cell(q.at)} |`);
     L.push('', '</details>', '');
   }
+  if (r.gateHistory.length) {
+    const tick = String.fromCharCode(96);
+    L.push(`### ${say('hist.title', { n: r.gateHistory.length })}`, '', '| Gate | Decision | Version | By | At | Record |', '| --- | --- | --- | --- | --- | --- |');
+    for (const e of r.gateHistory) {
+      const what = [say(e.verdict === 'APPROVE' ? `hist.${e.gate === 'humanAcceptance' ? 'accepted' : 'approved'}` : 'hist.requested'), e.comment && `: ${clip(e.comment, 220)}`].filter(Boolean).join('');
+      const note = e.changed ? `<br>⚠ ${say('hist.changed', { now: e.changed })}` : (e.verdict === 'APPROVE' && !e.current ? `<br>_${say('hist.notCurrent')}_` : '');
+      const rec = e.record ? (/^https?:\/\//.test(e.record) ? cell(e.record) : `${tick}${cell(e.record.split('/').slice(-2).join('/'))}${tick}`) : '—';
+      L.push(`| ${GATE_LABEL[e.gate] || cell(e.gate)} | ${cell(what)}${note} | ${e.version ? `${tick}${cell(e.version)}${tick}` : '—'} | ${cell(e.by) || '—'} | ${e.at ? fmtDate(e.at) : '—'} | ${rec} |`);
+    }
+    L.push('');
+  }
 
   L.push(`## Blockers — ${r.blockers.length}`, '');
   if (r.blockers.length) r.blockers.forEach((b, i) => L.push(`${i + 1}. ${b}`));
@@ -1295,6 +1336,10 @@ function runModel(r, v) {
     groups: { now: v.now.map((q) => questionModel(r, q)), unsorted: v.unsorted.map((q) => questionModel(r, q)), later: v.later.map((q) => questionModel(r, q)) },
     hasLog: r.questions.length > 0,
     decided: v.decided.map((q) => ({ id: q.id, decision: q.decision, by: q.by, at: q.at })),
+    history: r.gateHistory.map((e) => ({
+      gate: e.gate, verdict: e.verdict, version: e.version, comment: e.comment, by: e.by, at: e.at ? fmtDate(e.at) : '', current: e.current, changed: e.changed || '',
+      record: e.record ? (/^https?:\/\//.test(e.record) ? { name: e.record.replace(/^https?:\/\/[^/]+\//, ''), href: e.record } : { name: basename(e.record), href: href(e.record) }) : null,
+    })),
     unrecorded: v.unrecorded.map((f) => ({ name: f.name, href: href(f.path) })),
     blockers: r.blockers,
     deps: v.deps.map((d) => ({ ref: d.ref, id: d.run ? d.run.id : null, stage: d.stage })),
@@ -2056,6 +2101,18 @@ function boardApp(MSG) {
       if (g.later.length) html += '<details class="group"><summary>' + title(t('dec.later'), g.later.length) + '</summary>' + list(g.later) + '</details>';
       html += '</div>';
     } else html += '<div class="card empty">' + esc(r.hasLog ? t('dec.none') : t('dec.noLog')) + '</div>';
+    if (r.history.length) {
+      const verdict = (e) => e.verdict === 'APPROVE'
+        ? '<span class="chip ' + (e.current && !e.changed ? 'done' : 'muted') + '"><i></i>' + esc(t(e.gate === 'humanAcceptance' ? 'hist.accepted' : 'hist.approved')) + '</span>'
+        : '<span class="chip repair"><i></i>' + esc(t('hist.requested')) + '</span>';
+      const row = (e) => '<tr><td>' + esc(t('gate.' + e.gate)) + '</td><td>' + verdict(e) + (e.comment ? '<div style="margin-top:6px">' + inline(e.comment) + '</div>' : '')
+        + (e.changed ? '<p class="note" style="margin-top:6px">' + ic('warn', 'inl') + esc(t('hist.changed', { now: e.changed })) + '</p>' : e.verdict === 'APPROVE' && !e.current ? '<div class="muted small" style="margin-top:6px">' + esc(t('hist.notCurrent')) + '</div>' : '')
+        + '</td><td class="mono small" style="word-break:break-all">' + esc(e.version || '—')
+        + (e.record ? '<div style="margin-top:4px"><a href="' + esc(e.record.href) + '" target="_blank" rel="noopener">' + esc(e.record.name) + '</a></div>' : '')
+        + '</td><td>' + esc(e.by || '—') + '<div class="mono small muted nw">' + esc(e.at || '') + '</div></td></tr>';
+      html += '<details class="card group" open><summary><div class="group-title"><span>' + esc(t('hist.title', { n: r.history.length })) + '</span></div></summary><p class="muted small" style="margin:0 0 8px">' + esc(t('hist.hint')) + '</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + esc(t('col.gate')) + '</th><th>' + esc(t('col.decision')) + '</th><th>' + esc(t('col.version')) + ' · ' + esc(t('col.record')) + '</th><th>' + esc(t('col.by')) + ' · ' + esc(t('col.at')) + '</th></tr></thead><tbody>'
+        + r.history.map(row).join('') + '</tbody></table></div></details>';
+    }
     if (r.decided.length) {
       html += '<details class="card group"><summary><div class="group-title"><span>' + esc(t('dec.decided', { n: r.decided.length })) + '</span></div></summary><div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + esc(t('col.id')) + '</th><th>' + esc(t('col.decision')) + '</th><th>' + esc(t('col.by')) + '</th><th>' + esc(t('col.at')) + '</th></tr></thead><tbody>'
         + r.decided.map((q) => '<tr><td class="mono">' + esc(q.id) + '</td><td>' + inline(q.decision) + '</td><td>' + esc(q.by) + '</td><td class="mono small">' + esc(q.at) + '</td></tr>').join('') + '</tbody></table></div></details>';

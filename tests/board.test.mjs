@@ -568,6 +568,46 @@ ${Array.from({ length: n }, (_, i) => `| AC-${String(i + 1).padStart(2, '0')} | 
     expectExit(render(root), 0);
     assert.match(read(root, `${R}/board.md`), /\*\*Accepted\.\*\* You accepted the delivery/);
   });
+
+  // Seen on the board: once a gate passed its approval card was gone, and the step showed only who passed it and
+  // when. The owner could not look back at what they had approved, at which version, or what they had asked to
+  // change before, though the decision files and the manifest held all of it.
+  it('lists every recorded decision on a human gate, with its version and comment, after the gate passed', (t) => {
+    const root = installedRepo(t);
+    const { R } = makeRun(root, { stage: 'READY_FOR_IMPLEMENTATION', models: null });
+    const approved = (gate) => read(root, `${R}/decisions/owner.md`).match(new RegExp(`${gate}: APPROVE (\\S+)`))[1];
+    const spec = approved('businessApproval');
+    const plan = approved('planApproval');
+    const sent = (name, at, line) => write(root, `${R}/decisions/${name}`, `# Owner decisions\n\n- Sent at: ${at} (this machine's clock)\n\n\`\`\`text\nMy decisions as owner (Lan) for run R1.\n\n${line}\n\`\`\`\n`);
+    sent('2026-11-15T10-00-00Z.md', '2026-11-15T10:00:00Z', 'businessApproval: REQUEST CHANGES feature-spec.md@0123456789ab — name the rounding rule');
+    // A reply the Orchestrator has not recorded yet is no decision on record.
+    sent('2026-11-16T09-00-00Z.md', '2026-11-16T09:00:00Z', 'humanAcceptance: REQUEST CHANGES delivery.md@0123456789ab — not recorded');
+    write(root, `${R}/clarification.md`, '# Clarification log\n\nThe request for changes of decisions/2026-11-15T10-00-00Z.md is recorded.\n');
+    expectExit(render(root), 0);
+
+    const board = read(root, `${R}/board.md`);
+    const rows = board.slice(board.indexOf('### Gate decisions (3)')).split('\n').filter((l) => /^\| (Business|Plan|Human)/.test(l));
+    assert.equal(rows.length, 3, `expected three gate decisions in board.md:\n${board}`);
+    assert.match(rows[0], /^\| Business approval \| Changes requested: name the rounding rule \| `feature-spec\.md@0123456789ab` \| Lan \| 2026-11-15 10:00 UTC \| `decisions\/2026-11-15T10-00-00Z\.md` \|$/);
+    assert.equal(rows[1], `| Business approval | Approved | \`${spec}\` | owner | 2026-11-16 03:00 UTC | \`decisions/owner.md\` |`);
+    assert.equal(rows[2], `| Plan approval | Approved | \`${plan}\` | owner | 2026-11-16 03:00 UTC | \`decisions/owner.md\` |`);
+    assert.ok(!board.includes('not recorded'), 'a reply not yet recorded is listed as a decision');
+
+    const page = read(root, 'sdlc/board.html');
+    const data = JSON.parse(page.match(/<script type="application\/json" id="board-data">([\s\S]*?)<\/script>/)[1]);
+    const history = data.runs.find((x) => x.id === 'R1').history;
+    assert.deepEqual(history.map((e) => [e.gate, e.verdict, e.version, e.current]), [
+      ['businessApproval', 'REQUEST CHANGES', 'feature-spec.md@0123456789ab', false],
+      ['businessApproval', 'APPROVE', spec, true],
+      ['planApproval', 'APPROVE', plan, true],
+    ]);
+    assert.equal(history[0].comment, 'name the rounding rule');
+
+    // A specification changed after its approval: the approval stays in the list, which says so.
+    write(root, `${R}/feature-spec.md`, `${read(root, `${R}/feature-spec.md`)}\nA criterion added after the approval.\n`);
+    expectExit(render(root), 0);
+    assert.match(read(root, `${R}/board.md`), new RegExp(`\\| Business approval \\| Approved<br>⚠ The documents changed after this approval; they are now feature-spec\\.md@[0-9a-f]{12}\\. \\| \`${spec.replace(/[.+]/g, '\\$&')}\``));
+  });
 });
 
 describe('--check', () => {

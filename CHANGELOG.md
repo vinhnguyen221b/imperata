@@ -2,6 +2,8 @@
 
 What each version of the kit changes. The version is in `kit.json`; `imperata-kit.mjs` records it in each project it installs.
 
+- **Kit 1.1.0 (2026-11-28):** the run board keeps the decisions on human gates after a gate has passed. An owner looked on the board for what they had approved and found nothing to open: the approval card is offered only while a gate waits, and a passed step showed only who passed it and when. The Decisions tab of a run, and its `board.md`, now list under "Gate decisions" every approval and every request for changes on record, oldest first, with the version of the documents, the owner's comment, who decided and when, and the record. An approval whose documents changed since says so. A reply the Orchestrator has not recorded yet is not listed.
+
 - **Kit 1.0.0 (2026-11-27):** the first public release. It holds:
   - an Orchestrator agent and six specialists (Business Analyst, UX Designer, Architect, Developer, QA Engineer, Code Reviewer) for Claude Code and for GitHub Copilot, with the same roles, rules and commands in both layers; every specialist starts from the rules for every agent and the project profile, and in a repository with both layers each layer's rules say which of their lines hold for that tool only;
   - a run manifest with its schema, templates for every artifact of a run, and a gate validator that holds each stage to its evidence;
