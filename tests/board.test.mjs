@@ -608,6 +608,36 @@ ${Array.from({ length: n }, (_, i) => `| AC-${String(i + 1).padStart(2, '0')} | 
     expectExit(render(root), 0);
     assert.match(read(root, `${R}/board.md`), new RegExp(`\\| Business approval \\| Approved<br>⚠ The documents changed after this approval; they are now feature-spec\\.md@[0-9a-f]{12}\\. \\| \`${spec.replace(/[.+]/g, '\\$&')}\``));
   });
+
+  // Seen on the board (kit 1.1.0, a run with three passed gates): "Gate decisions" named feature-spec.md,
+  // technical-plan.md+design.md and delivery.md+test-report.md+review.md, and none of them could be opened; only
+  // the record (clarification.md) was a link. The approval card had linked each document while the gate waited.
+  it('links each document a gate decision names, and leaves a name it cannot find as text', (t) => {
+    const root = installedRepo(t);
+    const { R } = makeRun(root, { stage: 'READY_FOR_IMPLEMENTATION', models: null });
+    const sent = (name, at, line) => write(root, `${R}/decisions/${name}`, `# Owner decisions\n\n- Sent at: ${at} (this machine's clock)\n\n\`\`\`text\nMy decisions as owner (Lan) for run R1.\n\n${line}\n\`\`\`\n`);
+    sent('2026-11-15T10-00-00Z.md', '2026-11-15T10:00:00Z', 'businessApproval: REQUEST CHANGES feature-spec.md+gone.md@0123456789ab — name the rounding rule');
+    sent('2026-11-15T11-00-00Z.md', '2026-11-15T11:00:00Z', 'businessApproval: REQUEST CHANGES ../run.json@0123456789ab — outside the run folder');
+    write(root, `${R}/clarification.md`, '# Clarification log\n\nRecorded: decisions/2026-11-15T10-00-00Z.md and decisions/2026-11-15T11-00-00Z.md.\n');
+    expectExit(render(root), 0);
+
+    const page = read(root, 'sdlc/board.html');
+    const data = JSON.parse(page.match(/<script type="application\/json" id="board-data">([\s\S]*?)<\/script>/)[1]);
+    const history = data.runs.find((x) => x.id === 'R1').history;
+    assert.deepEqual(history[0].docs, [{ name: 'feature-spec.md', href: `runs/R1/feature-spec.md` }, { name: 'gone.md', href: null }]);
+    assert.deepEqual(history[1].docs, [{ name: '../run.json', href: null }], 'a name with a path is never linked');
+    const approvals = history.filter((e) => e.verdict === 'APPROVE');
+    assert.equal(approvals.length, 2);
+    for (const e of approvals) {
+      assert.deepEqual(e.docs.map((d) => d.name).join('+'), e.version.slice(0, e.version.lastIndexOf('@')));
+      for (const d of e.docs) {
+        assert.ok(d.href, `${d.name} of ${e.gate} has no link`);
+        assert.ok(existsSync(join(root, 'sdlc', d.href)), `${d.href} does not exist`);
+      }
+    }
+    // The page draws each linked name as a link in the list.
+    assert.match(page, /e\.docs\.map\(\(d\) => d\.href \? '<a href="'/);
+  });
 });
 
 describe('--check', () => {

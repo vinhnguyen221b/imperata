@@ -791,7 +791,19 @@ function loadRun(dir) {
     Object.assign(e, { by: rec.by || e.by || '', at: rec.at || e.at || '', kind: rec.kind || '', current: passed, changed: passed && staleApprovals[gate] ? staleApprovals[gate].now : '' });
   }
   gateHistory.sort((a, b) => String(a.at).localeCompare(String(b.at)) || GATES.indexOf(a.gate) - GATES.indexOf(b.gate));
-  const artifacts = Object.entries(ap).map(([key, p]) => ({ key, path: typeof p === 'string' && p ? p : null, exists: typeof p === 'string' && p ? existsSync(resolve(root, p)) : false }));
+  // The documents each decision names, so that the owner can open them again from the list: found as the gate's
+  // own documents are found, else among the run's artifacts, else under that name in the run folder. A name found
+  // nowhere stays text. The link opens the document as it is now; the row says when that is not the version decided on.
+  // Seen on the board: the list named feature-spec.md and technical-plan.md, and only the record could be opened.
+  const docPaths = uniq([...Object.values(gateVersions).flatMap((g) => g.files), ...Object.values(ap).filter((p) => typeof p === 'string' && p)]);
+  for (const e of gateHistory) {
+    e.docs = (e.version ? e.version.slice(0, e.version.lastIndexOf('@')).split('+') : []).map((name) => {
+      if (!name || /[\\/]/.test(name) || name.startsWith('.')) return { name, path: null };
+      const p = docPaths.find((f) => basename(f) === name) || relPath(join(dir, name));
+      return { name, path: existsSync(resolve(root, p)) ? p : null };
+    });
+  }
+  const artifacts =Object.entries(ap).map(([key, p]) => ({ key, path: typeof p === 'string' && p ? p : null, exists: typeof p === 'string' && p ? existsSync(resolve(root, p)) : false }));
   const gates = {};
   for (const g of GATES) gates[g] = m.gateResults?.[g] || 'MISSING';
   return {
@@ -1338,6 +1350,7 @@ function runModel(r, v) {
     decided: v.decided.map((q) => ({ id: q.id, decision: q.decision, by: q.by, at: q.at })),
     history: r.gateHistory.map((e) => ({
       gate: e.gate, verdict: e.verdict, version: e.version, comment: e.comment, by: e.by, at: e.at ? fmtDate(e.at) : '', current: e.current, changed: e.changed || '',
+      docs: e.docs.map((d) => ({ name: d.name, href: d.path ? href(d.path) : null })),
       record: e.record ? (/^https?:\/\//.test(e.record) ? { name: e.record.replace(/^https?:\/\/[^/]+\//, ''), href: e.record } : { name: basename(e.record), href: href(e.record) }) : null,
     })),
     unrecorded: v.unrecorded.map((f) => ({ name: f.name, href: href(f.path) })),
@@ -2107,7 +2120,9 @@ function boardApp(MSG) {
         : '<span class="chip repair"><i></i>' + esc(t('hist.requested')) + '</span>';
       const row = (e) => '<tr><td>' + esc(t('gate.' + e.gate)) + '</td><td>' + verdict(e) + (e.comment ? '<div style="margin-top:6px">' + inline(e.comment) + '</div>' : '')
         + (e.changed ? '<p class="note" style="margin-top:6px">' + ic('warn', 'inl') + esc(t('hist.changed', { now: e.changed })) + '</p>' : e.verdict === 'APPROVE' && !e.current ? '<div class="muted small" style="margin-top:6px">' + esc(t('hist.notCurrent')) + '</div>' : '')
-        + '</td><td class="mono small" style="word-break:break-all">' + esc(e.version || '—')
+        + '</td><td class="mono small" style="word-break:break-all">' + (e.docs.length
+          ? e.docs.map((d) => d.href ? '<a href="' + esc(d.href) + '" target="_blank" rel="noopener">' + esc(d.name) + '</a>' : esc(d.name)).join('+') + esc(e.version.slice(e.version.lastIndexOf('@')))
+          : esc(e.version || '—'))
         + (e.record ? '<div style="margin-top:4px"><a href="' + esc(e.record.href) + '" target="_blank" rel="noopener">' + esc(e.record.name) + '</a></div>' : '')
         + '</td><td>' + esc(e.by || '—') + '<div class="mono small muted nw">' + esc(e.at || '') + '</div></td></tr>';
       html += '<details class="card group" open><summary><div class="group-title"><span>' + esc(t('hist.title', { n: r.history.length })) + '</span></div></summary><p class="muted small" style="margin:0 0 8px">' + esc(t('hist.hint')) + '</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>' + esc(t('col.gate')) + '</th><th>' + esc(t('col.decision')) + '</th><th>' + esc(t('col.version')) + ' · ' + esc(t('col.record')) + '</th><th>' + esc(t('col.by')) + ' · ' + esc(t('col.at')) + '</th></tr></thead><tbody>'

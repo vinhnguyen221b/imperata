@@ -1,6 +1,6 @@
 # Using the Imperata kit in any project
 
-**Kit version:** 1.1.0 (`kit.json`) · **Date:** 2026-11-28
+**Kit version:** 1.1.1 (`kit.json`) · **Date:** 2026-11-29
 
 Imperata is a kit that any repository can receive: the run protocol, the agents for Claude Code and GitHub Copilot, the gate validator, the run board and its server. Everything that belongs to one product lives in that repository's **project profile**, `.orchestra/project.md`, which the kit creates once and never changes. The kit itself names no product.
 

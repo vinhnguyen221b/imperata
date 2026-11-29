@@ -1,6 +1,6 @@
 # Imperata — User guide
 
-**Kit version:** 1.1.0 · **Date:** 2026-11-28
+**Kit version:** 1.1.1 · **Date:** 2026-11-29
 
 This guide takes you from an empty project repository to a delivery you have accepted: installing the kit, describing your product, your first run step by step, and what to do when something does not go as described. It is the "how to use it" companion to the blueprint documents in [`docs/`](docs/), which explain why Imperata is built this way.
 
@@ -177,10 +177,10 @@ Send every command but the preflight in an SDLC Orchestrator session. Sent in an
 Get the kit once per machine, in a folder of its own, at a release:
 
 ```bash
-git clone --branch v1.1.0 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
+git clone --branch v1.1.1 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
 ```
 
-`--branch v1.1.0` takes that release, not whatever `main` holds the day you clone; section 25 moves to a later one. Clone rather than download a ZIP: the installer uses the git history of the kit to recognise older kit files when it updates a project, and records the commit it installed from.
+`--branch v1.1.1` takes that release, not whatever `main` holds the day you clone; section 25 moves to a later one. Clone rather than download a ZIP: the installer uses the git history of the kit to recognise older kit files when it updates a project, and records the commit it installed from.
 
 ### 5. Install the kit into a project
 
@@ -203,7 +203,7 @@ node ~/tools/imperata/imperata-kit.mjs install . --tools claude
 The installer lists every file it adds and ends with your next steps. For example, with both tools:
 
 ```text
-imperata 1.1.0 → /path/to/teamleave
+imperata 1.1.1 → /path/to/teamleave
 tools: claude, copilot   kit commit: 1a2b3c4
 
 added (70)
@@ -522,7 +522,7 @@ What to look at in the specification:
 
 After that the gate check holds the documents to that version. An approved document that changes needs your approval again, and the board says so on its first line and gives you the approval card for the version it has now.
 
-Once a gate has passed, its approval card is gone. To look back, open the run's **Decisions** tab: under **Gate decisions** it lists every decision you made at a human gate that the Orchestrator recorded, oldest first. Each row gives the version of the documents you decided on, your comment, who decided and when, and a link to the record. A request for changes stays in the list after the gate passes. Where the documents changed after an approval, the row says so. `board.md` has the same list.
+Once a gate has passed, its approval card is gone. To look back, open the run's **Decisions** tab: under **Gate decisions** it lists every decision you made at a human gate that the Orchestrator recorded, oldest first. Each row gives the version of the documents you decided on, your comment, who decided and when, and a link to the record. Each document the row names opens from it, as it is now: where it changed after you decided, the row says so. A request for changes stays in the list after the gate passes. Where the documents changed after an approval, the row says so. `board.md` has the same list.
 
 **You get.** The gate `businessApproval` passed, with a record of who approved, when and which version.
 
@@ -816,7 +816,7 @@ What it cannot tell: whether a test checks the right thing, whether the code fol
 
 ```bash
 git -C ~/tools/imperata fetch --tags
-git -C ~/tools/imperata checkout v1.1.0
+git -C ~/tools/imperata checkout v1.1.1
 node ~/tools/imperata/imperata-kit.mjs status .
 node ~/tools/imperata/imperata-kit.mjs update .
 ```

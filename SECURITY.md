@@ -13,20 +13,20 @@ You need the GitHub CLI (`gh`), signed in. Each command below exits with an erro
 To check a clone made with the command in `README.md`:
 
 ```bash
-gh release verify v1.1.0 --repo vinhnguyen221b/imperata
+gh release verify v1.1.1 --repo vinhnguyen221b/imperata
 git -C ~/tools/imperata rev-parse HEAD
 ```
 
-The first prints the commit the tag names (`Resolved tag v1.1.0 to sha1:…`) and checks the release against its attestation; the second must print the same commit. The release notes end with it too.
+The first prints the commit the tag names (`Resolved tag v1.1.1 to sha1:…`) and checks the release against its attestation; the second must print the same commit. The release notes end with it too.
 
 To check the archive before you unpack it:
 
 ```bash
-gh release download v1.1.0 --repo vinhnguyen221b/imperata --dir imperata-release
+gh release download v1.1.1 --repo vinhnguyen221b/imperata --dir imperata-release
 cd imperata-release
 shasum -a 256 -c SHA256SUMS
-gh release verify-asset v1.1.0 imperata-1.1.0.tar.gz --repo vinhnguyen221b/imperata
-gh attestation verify imperata-1.1.0.tar.gz --repo vinhnguyen221b/imperata --signer-workflow vinhnguyen221b/imperata/.github/workflows/release.yml --source-ref refs/tags/v1.1.0
+gh release verify-asset v1.1.1 imperata-1.1.1.tar.gz --repo vinhnguyen221b/imperata
+gh attestation verify imperata-1.1.1.tar.gz --repo vinhnguyen221b/imperata --signer-workflow vinhnguyen221b/imperata/.github/workflows/release.yml --source-ref refs/tags/v1.1.1
 ```
 
 On Linux, `sha256sum -c SHA256SUMS` does what `shasum -a 256 -c` does. The checksum catches a damaged download; the two `verify` commands tie the archive to this release, and to the workflow that built it from the tagged commit. Check `imperata-<version>.tar.gz`, not the "Source code" archives GitHub adds to every release: those have no attestation. Unpacked, the archive holds the tagged commit's files without their git history; the install commands use a clone because `update` reads that history to recognise files of an earlier kit version.

@@ -1,6 +1,6 @@
 # Imperata blueprint
 
-**Kit version:** 1.1.0 (`kit.json`) · **Date:** 2026-11-28 · **Status:** a design proposal, published as open source. What it has been tried on is in "Status and boundaries" of the [README](../README.md#status-and-boundaries).
+**Kit version:** 1.1.1 (`kit.json`) · **Date:** 2026-11-29 · **Status:** a design proposal, published as open source. What it has been tried on is in "Status and boundaries" of the [README](../README.md#status-and-boundaries).
 
 A **supervised, evidence-driven** AI SDLC workflow for Claude Code and GitHub Copilot. One business requirement is refined, planned, broken into tracked tasks, implemented, tested and reviewed independently, then prepared for a person's acceptance. An Orchestrator agent coordinates six specialists (Business Analyst, UX Designer, Architect, Developer, QA Engineer, Code Reviewer), applies explicit quality gates and keeps every decision and every piece of evidence in the repository. A run board shows the owner where each run stands and takes the owner's decisions.
 
