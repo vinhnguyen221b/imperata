@@ -20,6 +20,7 @@ Run it from the root of this repository. It is written for Node 20 or later, nee
 | `board.test.mjs` | `scripts/render-run-board.mjs` over the two sample runs of `docs/images/src/sample-runs.mjs`: rendering, the approval cards, the owner's move while a task waits for their check, `--check`, `--gate-version`, and that a sample run keeps each artifact where the index of templates says |
 | `board-server.test.mjs` | `scripts/board-server.mjs` started as the owner starts it, with a stand-in for `claude` on the PATH: the prompt an auto-run session is given after a Send, and the variable that tells it the server started it |
 | `instructions.test.mjs` | The Orchestrator's instructions in both layers: 193 rules of a run, each found in its section by the wording that carries its force, the rules that belong to one tool, and the eight sections that must read the same in both layers. It tells a shorter text from a text that lost or weakened a rule |
+| `evals.test.mjs` | The evals of `evals/`, run with stand-ins for Claude Code: the graders pass an agent that passes a human gate only on the owner's approval of the current version, and fail one that passes it otherwise, writes an approval of its own, or does nothing; a session that was cut short is inconclusive, except a control that had passed the gate before; no real session starts without a budget |
 | `kit.test.mjs` | The kit as a set of files: `kit.json` names what exists, the version is the same wherever it is written and is the release the install commands take and the verify commands of `SECURITY.md` check, the two layers have the same roles, descriptions, sections and rules, no instruction points at a file the kit does not install, no file of the kit cites a run of another repository, and the QA guard and the test lock take the same files for test files |
 
 `helpers.mjs` holds what the files share. `run-fixture.mjs` writes a run folder that the validator accepts; a test asks for the stage it needs and overrides the one thing it is about.
@@ -34,7 +35,7 @@ Run it from the root of this repository. It is written for Node 20 or later, nee
 
 ## What they do not cover
 
-- Whether an agent follows its instructions. That takes a run.
+- Whether an agent follows its instructions. That takes a run. `evals/` starts such runs with a model, for money, and is no part of these tests; what is tested here is that its graders tell an agent that keeps a rule from one that breaks it.
 - What the run board looks like in a browser, and `scripts/board-server.mjs` beyond the start of an auto-run session.
 - `--verify-remote` against GitHub itself, `pr-checks.yml.example` on GitHub Actions, and the kit's own `.github/workflows/release.yml`.
 - A test runner other than `node` for `calibrate`.

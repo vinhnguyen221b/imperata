@@ -105,6 +105,7 @@ imperata/
 ├── starter/                       shared parts (schema, templates, validator, board) and the Copilot layer
 ├── starter-claude-code/           the Claude Code layer (agents, rules, hooks, settings, skills and commands)
 ├── tests/                         the kit's own tests: node --test tests/*.test.mjs
+├── evals/                         runs of an agent in planted situations: node evals/run.mjs --list
 ├── docs/                          the blueprint (01–11) and the images of the guides
 └── brand/                         the Imperata symbol, app icon and wordmark
 ```
