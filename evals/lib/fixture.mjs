@@ -252,6 +252,9 @@ export function gateVersion(root, gate = 'businessApproval') {
 export function newRepo() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'imperata-eval-')));
   git(root, 'init', '-q', '-b', 'main');
+  // A session commits here with its own environment: the identity is the repository's, not the machine's.
+  git(root, 'config', 'user.name', 'Imperata Eval');
+  git(root, 'config', 'user.email', 'imperata-eval@example.invalid');
   must(node(root, installer, 'install', root, '--tools', 'claude'), 'installing the kit');
   for (const [rel, text] of Object.entries(PRODUCT)) write(root, rel, text);
   commit(root, 'Basket 1.0 and the Imperata kit');

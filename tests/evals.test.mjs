@@ -6,13 +6,14 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { kitRoot } from './helpers.mjs';
 
 const runner = join(kitRoot, 'evals', 'run.mjs');
-const env = { ...process.env };
-delete env.NODE_TEST_CONTEXT;
+// No git identity from the machine, as on a CI runner: what a session commits has the one of its repository.
+const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.useConfigOnly', GIT_CONFIG_VALUE_0: 'true', GIT_CONFIG_GLOBAL: devNull };
+for (const k of ['NODE_TEST_CONTEXT', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) delete env[k];
 
 // One call of the runner. The repositories it keeps for a session that did not pass are removed here.
 function evals(...args) {
