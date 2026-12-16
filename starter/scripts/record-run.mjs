@@ -25,9 +25,35 @@
 //      paragraph of the message, where a trailer goes.
 // Without --set the manifest is left alone and the three steps run: after a change to a document of the run.
 //
+// A step of a task, after the delegation returns, in the same call (--task TASK-NN):
+//   --step developer|repair --level <low|standard|high> --model <model> [--confirmed]
+//         When the run has a test lock, scripts/lock-tests.mjs check runs first: a locked test that changed makes
+//         the step FAILED and nothing is recorded. Then the delegation's row goes into "Model per task" of
+//         delivery.md, and everything git does not ignore is committed: the task's code with the run's documents.
+//         A task whose plan section says `Acceptance criteria: none` has no QA step: its code is committed first,
+//         and the task's row under "Checked by the owner" names that commit.
+//   --step qa --level <level> --model <model> [--confirmed] [--base <ref>]
+//         The files the QA Engineer changed since the last commit must be test files or files of the run folder:
+//         any other makes the step FAILED and nothing is recorded. scripts/lock-tests.mjs record writes the lock
+//         (--base is passed on to it), the QA Engineer's files are committed, and delivery.md gets the
+//         delegation's row and the task's row under "Checked by the owner", naming that commit, with no word of
+//         the owner's; artifactPaths.testLock is set. The run then stops for the owner's check.
+//   --owner-word "<the owner's words>"
+//         writes the owner's words, and the time of this call, into the task's last row under "Checked by the
+//         owner". Only words the owner said; a row that already carries a word is not overwritten.
+// A step is refused on the main branch, before anything is written: the code of a task goes to the run's delivery
+// branch, and the last line gives the command that takes the uncommitted changes there.
+// The level is checked against the task's Complexity in the plan: a delegation runs at that level or a higher
+// one. delivery.md is created from .orchestra/templates/delivery.template.md when the run has none yet. A step
+// commits with a subject of its own unless --commit gives one; --owner-word commits only with --commit. Then the
+// three steps above run. When the validator rejects the call, the manifest, delivery.md and the test lock are put
+// back as they were; the QA Engineer's files stay committed. These calls stand for the many requests the steps
+// take by hand: the lock, the git check, each row, the time, the validator, the boards and the commits.
+//
 // Exit 0: done. Exit 1: the validator rejected the change and the manifest is as it was, or the boards or the
 // commit failed after the manifest was recorded; the last line says which. Exit 2: nothing was changed (usage, a
-// field or a value the schema does not allow, a manifest that is not JSON, a commit in an auto-run session).
+// field or a value the schema does not allow, a manifest that is not JSON, a commit in an auto-run session, a step
+// of a task on the main branch).
 //
 // By hand, a stage change takes the Orchestrator many requests: one for the time, one for each edit of the
 // manifest, one each for the validator, the renderer, its check, the staging and the commit. An edit by hand can
@@ -49,7 +75,7 @@
 // whatever was staged before. A manifest written here is not seen by the hooks of the Claude Code layer, which
 // act on the file tools; the validator and the renderer they would start are run here instead. Run from the
 // repository root.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { resolve, dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -65,6 +91,12 @@ const USAGE = [
   '                   openBlockers= ; revision and updatedAt are set here',
   '  --require-check  passed on to the gate validator (pull-request mode)',
   '  --commit         commit everything under sdlc/ with this subject; --add <path> stages more, --body adds a paragraph',
+  '       node scripts/record-run.mjs <runId> --task TASK-NN --step developer|repair|qa --level <level> --model <model>',
+  '                                   [--confirmed] [--base <ref>] [--set ...] [--commit "<subject>"]',
+  '       node scripts/record-run.mjs <runId> --task TASK-NN --owner-word "<the owner\'s words>" [--commit "<subject>"]',
+  '  --step           after a delegation of the task: checks the test lock (developer, repair) or what QA changed and',
+  '                   records the lock (qa), adds the rows of delivery.md, commits',
+  '  --owner-word     the owner\'s words, with the time, in the task\'s row under "Checked by the owner"',
   'It writes the fields, runs the gate validator (and puts the manifest back if it rejects it), renders and checks the',
   'run boards, then commits. It writes what it is told and passes no gate.',
 ];
@@ -81,6 +113,7 @@ const requireChecks = [];
 let subject = null;
 let body = null;
 const adds = [];
+const t = { task: null, step: null, level: null, model: null, confirmed: false, base: null, word: null };
 for (let i = 0; i < args.length; i += 1) {
   const a = args[i];
   const value = () => { i += 1; if (args[i] === undefined) usage(`${a} needs a value`); return args[i]; };
@@ -93,12 +126,36 @@ for (let i = 0; i < args.length; i += 1) {
   else if (a === '--commit') subject = value();
   else if (a === '--body') body = value();
   else if (a === '--add') adds.push(value());
+  else if (a === '--task') t.task = value();
+  else if (a === '--step') t.step = value();
+  else if (a === '--level') t.level = value();
+  else if (a === '--model') t.model = value();
+  else if (a === '--confirmed') t.confirmed = true;
+  else if (a === '--base') t.base = value();
+  else if (a === '--owner-word') t.word = value();
   else if (a === '--help' || a === '-h') { for (const l of USAGE) console.log(l); process.exit(0); }
   else if (a.startsWith('--')) usage(`Unknown argument: ${a}`);
   else if (runId === null) runId = a;
   else usage(`Unexpected argument: ${a}`);
 }
 if (!runId || /[\\/]|^\.\.?$/.test(runId)) usage();
+const LEVELS = ['low', 'standard', 'high'];
+if (t.task === null) {
+  if (t.step !== null || t.word !== null || t.level !== null || t.model !== null || t.confirmed || t.base !== null) usage('--step, --owner-word, --level, --model, --confirmed and --base go with --task.');
+} else {
+  if (!/^TASK-\d+$/.test(t.task)) usage(`--task takes the id of a task of the plan (TASK-01), not "${t.task}".`);
+  if ((t.step === null) === (t.word === null)) usage('--task goes with --step or with --owner-word, one of them.');
+  if (t.step !== null) {
+    if (!['developer', 'repair', 'qa'].includes(t.step)) usage(`--step is developer, repair or qa, not "${t.step}".`);
+    if (!LEVELS.includes(t.level)) usage(`--step needs --level ${LEVELS.join(', ')}: the level the delegation ran at.`);
+    if (!t.model || !t.model.trim()) usage('--step needs --model: the model the delegation named, or NOT_SELECTED.');
+    if (t.base !== null && t.step !== 'qa') usage('--base goes with --step qa.');
+    subject ??= `${runId}: ${t.step === 'qa' ? `${t.task} waits for the owner's check` : t.step === 'repair' ? `repair of ${t.task}` : t.task}`;
+  } else {
+    if (t.level !== null || t.model !== null || t.confirmed || t.base !== null) usage('--level, --model, --confirmed and --base go with --step.');
+    if (!t.word.trim()) usage('--owner-word needs the owner\'s words.');
+  }
+}
 const manifestRel = `sdlc/runs/${runId}/run.json`;
 const manifestAbs = resolve(root, manifestRel);
 if (!existsSync(manifestAbs)) usage(`No run manifest at ${manifestRel}. Run from the repository root.`);
@@ -106,7 +163,9 @@ if (subject === null && (body !== null || adds.length)) usage('--body and --add 
 if (subject !== null && !subject.trim()) usage('--commit needs the subject of the commit.');
 if (subject !== null && process.env.IMPERATA_AUTO_RUN) {
   stop(2, 'The board server started this session (auto-run): nobody watches it, and it commits nothing.',
-    'Nothing was changed. Make the same call without --commit, and leave the commit under "Pending human actions".');
+    t.step !== null
+      ? `Nothing was changed. A step of a task commits, so ${t.task} is built in a session the owner watches: leave it under "Pending human actions".`
+      : 'Nothing was changed. Make the same call without --commit, and leave the commit under "Pending human actions".');
 }
 
 const validator = join(here, 'validate-gates.mjs');
@@ -116,6 +175,20 @@ const git = (a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' });
 const node = (a) => spawnSync(process.execPath, a, { cwd: root, encoding: 'utf8' });
 const outOf = (r) => `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `${r.error.message}\n` : ''}`.trimEnd();
 if (subject !== null && git(['rev-parse', '--is-inside-work-tree']).status !== 0) stop(2, 'This is not a git repository: nothing can be committed here. Nothing was changed.');
+// A step commits the task's code and tests, and those reach the main branch only with the accepted delivery. On the
+// main branch the lock would also lose the tests of every task before this one: it holds what the run changed since
+// the merge base with that branch, found here as scripts/lock-tests.mjs finds it.
+if (t.step !== null) {
+  const isRef = (ref) => git(['rev-parse', '--verify', '--quiet', ref]).status === 0;
+  const remote = git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+  const main = remote.status === 0 ? remote.stdout.trim().replace(/^origin\//, '') : ['main', 'master'].find((b) => isRef(`refs/heads/${b}`));
+  const head = git(['symbolic-ref', '--short', '-q', 'HEAD']).stdout.trim();
+  if (main && head === main) {
+    const delivery = `sdlc/${runId}/delivery`;
+    stop(2, `This is ${main}, the main branch: the code of a task reaches it only with the accepted delivery. Nothing was changed.`,
+      `Go to the delivery branch, which takes the uncommitted changes along, and make the same call again: git checkout ${isRef(`refs/heads/${delivery}`) ? '' : '-b '}${delivery}`);
+  }
+}
 
 const before = readFileSync(manifestAbs, 'utf8');
 let data;
@@ -209,6 +282,149 @@ function apply(target, schema, field, raw) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// A step of a task
+
+// Files this call writes besides the manifest, with what they held before: put back when the validator rejects.
+const restores = [];
+const keep = (rel) => { const abs = resolve(root, rel); restores.push({ abs, text: existsSync(abs) ? readFileSync(abs, 'utf8') : null }); };
+const putBack = () => { for (const r of restores.reverse()) { if (r.text === null) { try { unlinkSync(r.abs); } catch { /* gone */ } } else writeFileSync(r.abs, r.text); } };
+const said = [];   // what the step did, printed once the call has passed the validator
+
+// The cells of a Markdown table row; `\|` inside a cell is not a border.
+const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
+const rowOf = (cells) => `| ${cells.join(' | ')} |`;
+const asCell = (s) => s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+// The lines of the table under `## <heading>`: [first, last] indexes, the header and its separator included.
+function tableIn(lines, heading) {
+  const at = lines.findIndex((l) => l.trim() === `## ${heading}`);
+  if (at < 0) return null;
+  let first = -1;
+  let last = -1;
+  for (let i = at + 1; i < lines.length && !/^## /.test(lines[i]); i += 1) {
+    if (/^\s*\|/.test(lines[i])) { if (first < 0) first = i; last = i; } else if (first >= 0) break;
+  }
+  return first >= 0 && last > first ? [first, last] : null;
+}
+
+if (t.task !== null) {
+  const runDir = `sdlc/runs/${runId}`;
+  const ap = data.artifactPaths && typeof data.artifactPaths === 'object' ? data.artifactPaths : {};
+  const lockRel = `${runDir}/evidence/test-lock.json`;
+  const lockScript = join(here, 'lock-tests.mjs');
+
+  // The task and its level, from the plan.
+  const planRel = [ap.tasks, ap.plan].find((p) => typeof p === 'string' && p && existsSync(resolve(root, p)));
+  if (!planRel) bad('The manifest names no plan in artifactPaths.plan (or artifactPaths.tasks): a task step needs the task from it.');
+  const plan = readFileSync(resolve(root, planRel), 'utf8');
+  const section = plan.split(/^(?=### )/m).find((s) => new RegExp(`^### ${t.task}\\b`).test(s));
+  if (!section) bad(`${planRel} has no section "### ${t.task} — <title>".`);
+  if (t.step !== null) {
+    const planned = (section.match(/^\s*-\s*\*\*Complexity:\*\*\s*`?(low|standard|high)\b/m) || [])[1];
+    if (!planned) bad(`${t.task} in ${planRel} has no Complexity: send the task back to the Architect.`);
+    if (LEVELS.indexOf(t.level) < LEVELS.indexOf(planned)) bad(`${t.task} is \`${planned}\` in ${planRel}: a delegation of it runs at that level or a higher one, not \`${t.level}\`.`);
+  }
+
+  // delivery.md, from the template when the run has none yet. The template's sample rows of the tables the
+  // steps fill are left out: a row with empty cells fails the validator.
+  const deliveryRel = typeof ap.delivery === 'string' && ap.delivery ? ap.delivery : `${runDir}/delivery.md`;
+  const deliveryAbs = resolve(root, deliveryRel);
+  if (!existsSync(deliveryAbs)) {
+    if (t.word !== null) bad(`${deliveryRel} does not exist: ${t.task} has not stopped for the owner's check.`);
+    const template = resolve(root, '.orchestra/templates/delivery.template.md');
+    if (!existsSync(template)) bad(`${deliveryRel} does not exist, and neither does .orchestra/templates/delivery.template.md to create it from.`);
+    const lines = readFileSync(template, 'utf8').replace(/<runId>/g, runId).split('\n');
+    for (const heading of ['Skills applied', 'Checked by the owner', 'Model per task']) {
+      const at = tableIn(lines, heading);
+      if (at) lines.splice(at[0] + 2, at[1] - at[0] - 1);
+    }
+    keep(deliveryRel);
+    writeFileSync(deliveryAbs, lines.join('\n'));
+    said.push(`delivery.md: created from the template as ${deliveryRel}`);
+  } else keep(deliveryRel);
+  if (ap.delivery !== deliveryRel) sets.push(['artifactPaths.delivery', deliveryRel]);
+  const lines = readFileSync(deliveryAbs, 'utf8').split('\n');
+  const tableOrStop = (heading) => tableIn(lines, heading) ?? bad(`${deliveryRel} has no table under "## ${heading}" (.orchestra/templates/delivery.template.md).`);
+  const ownerRows = () => { const [a, b] = tableOrStop('Checked by the owner'); const rows = []; for (let i = a + 2; i <= b; i += 1) if (cellsOf(lines[i])[0] === t.task) rows.push(i); return rows; };
+  const run = (args) => spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  // The task's row under "Checked by the owner", naming the commit that holds it: the last row while it carries no
+  // word of the owner's, a new one once it does (the owner found something wrong, and the task stops again).
+  const waitsForOwner = (head) => {
+    const rows = ownerRows();
+    const last = rows[rows.length - 1];
+    if (last !== undefined && !cellsOf(lines[last])[2]) { const cells = cellsOf(lines[last]); cells[1] = head; lines[last] = rowOf(cells); }
+    else lines.splice(tableOrStop('Checked by the owner')[1] + 1, 0, rowOf([t.task, head, '', '']));
+    said.push(`delivery.md: ${t.task} waits for the owner's check at ${head}`);
+  };
+  const commitNow = (paths, message, what) => {
+    const add = git(['add', '-A', '--', ...paths]);
+    const staged = add.status === 0 ? git(['diff', '--cached', '--name-only']).stdout.split('\n').filter(Boolean) : [];
+    const c = add.status !== 0 ? add : staged.length ? git(['commit', '-q', '-m', message]) : add;
+    if (c.status !== 0) { putBack(); stop(1, outOf(c), `${what} not committed. Nothing was recorded.`); }
+    const head = git(['rev-parse', '--short', 'HEAD']).stdout.trim();
+    return { head, count: staged.length };
+  };
+
+  if (t.word !== null) {
+    const i = ownerRows().pop();
+    if (i === undefined || !cellsOf(lines[i])[1]) bad(`${t.task} has no row with a commit under "Checked by the owner" in ${deliveryRel}: it has not stopped for the owner's check.`);
+    const cells = cellsOf(lines[i]);
+    if (cells[2]) bad(`${t.task} already carries the owner's word under "Checked by the owner": "${cells[2]}". A word is never overwritten.`);
+    cells[2] = asCell(t.word);
+    cells[3] = now;
+    lines[i] = rowOf(cells);
+    said.push(`delivery.md: ${t.task} carries the owner's word, at ${now}`);
+  } else {
+    if (!existsSync(lockScript)) bad('scripts/lock-tests.mjs is not beside this script.');
+    if (t.step !== 'qa') {
+      // A locked test is the QA Engineer's: the Developer's step fails when one changed.
+      if (existsSync(resolve(root, lockRel))) {
+        const c = run([lockScript, 'check', runId]);
+        if (c.status !== 0) stop(1, outOf(c), `The ${t.step} step of ${t.task} is FAILED: a locked test changed. Nothing was recorded or committed. Have the files listed restored from git, and count the attempt.`);
+        said.push(`lock: ${(outOf(c).match(/\d+ test file\(s\)/) || ['the test files'])[0]} unchanged`);
+      }
+      adds.push('.');
+      // A task that names no criterion (a stack skill, a scaffold) has no QA step: it stops for the owner here, at
+      // the commit of its code.
+      if (/^\s*-\s*\*\*Acceptance criteria:\*\*\s*`?none\b/mi.test(section)) {
+        const { head, count } = commitNow(['.'], `${runId}: ${t.step === 'repair' ? `repair of ${t.task}` : t.task}`, `The code of ${t.task} was`);
+        said.push(count ? `code: ${count} file(s) committed in ${head}` : `code: nothing new to commit; ${head} holds it`);
+        waitsForOwner(head);
+        if (subject === `${runId}: ${t.step === 'repair' ? `repair of ${t.task}` : t.task}`) subject = `${runId}: ${t.task} waits for the owner's check`;
+      }
+    } else {
+      // What the QA Engineer changed since the Developer's step was committed, before the lock is written.
+      const status = git(['status', '--porcelain', '-z', '--untracked-files=all']);
+      if (status.status !== 0) bad(`git status failed: ${outOf(status)}`);
+      const changed = [];
+      const parts = status.stdout.split('\0').filter(Boolean);
+      for (let i = 0; i < parts.length; i += 1) {
+        changed.push(parts[i].slice(3));
+        if (/^[RC]/.test(parts[i])) { i += 1; changed.push(parts[i]); }
+      }
+      const before = existsSync(resolve(root, lockRel)) ? JSON.parse(readFileSync(resolve(root, lockRel), 'utf8')) : null;
+      keep(lockRel);
+      const r = run([lockScript, 'record', runId, ...(t.base ? ['--base', t.base] : [])]);
+      if (r.status !== 0) { putBack(); stop(1, outOf(r), `The test lock was not recorded for ${t.task}. Nothing was recorded or committed.`); }
+      const files = Object.keys(JSON.parse(readFileSync(resolve(root, lockRel), 'utf8')).files || {});
+      if (!files.length) { putBack(); stop(1, `The lock would hold no test file: git finds none that this run added or changed. If the run's tests are committed on the main branch, give --base <ref>. Nothing was recorded or committed.`); }
+      const outsideRun = changed.filter((p) => !p.startsWith(`${runDir}/`) && !files.includes(p) && !(before?.files && p in before.files && !existsSync(resolve(root, p))));
+      if (outsideRun.length) { putBack(); stop(1, `The QA step of ${t.task} is FAILED: the QA Engineer changed files that are neither test files nor files of the run folder: ${outsideRun.join(', ')}. Nothing was recorded or committed.`); }
+      for (const l of outOf(r).split('\n')) if (/^WARNING/.test(l)) said.push(`lock: ${l}`);
+      said.push(`lock: ${files.length} test file(s) recorded in ${lockRel}`);
+      const own = changed.filter((p) => p !== lockRel);
+      const { head, count } = own.length ? commitNow(own, `${runId}: tests of ${t.task}`, `The QA Engineer's files of ${t.task} were`) : { head: git(['rev-parse', '--short', 'HEAD']).stdout.trim(), count: 0 };
+      said.push(count ? `tests: the QA Engineer's ${count} file(s) committed in ${head}` : `tests: nothing new to commit; ${head} holds them`);
+      waitsForOwner(head);
+      if (ap.testLock !== lockRel) sets.push(['artifactPaths.testLock', lockRel]);
+    }
+    const row = [t.task, t.step, t.level, asCell(t.model), t.confirmed ? 'CONFIRMED' : 'NOT_CONFIRMED'];
+    lines.splice(tableOrStop('Model per task')[1] + 1, 0, rowOf(row));
+    said.push(`delivery.md: Model per task ${row.join(' ')}`);
+  }
+  writeFileSync(deliveryAbs, lines.join('\n'));
+}
+
 let next = null;
 if (sets.length) {
   let schema;
@@ -234,10 +450,12 @@ const mode = (next ?? data).approvalMode;
 const v = node([validator, manifestRel, ...(mode === 'pull-request' ? ['--verify-remote'] : []), ...requireChecks.flatMap((c) => ['--require-check', c])]);
 if (v.status !== 0) {
   if (next) writeFileSync(manifestAbs, before);
-  stop(1, outOf(v), ...(next ? ['Not recorded:', ...changes] : []), next
-    ? `Rejected by the gate validator: the manifest is as it was (revision ${short(data.revision)}). Nothing was rendered or committed.`
+  putBack();
+  stop(1, outOf(v), ...(next ? ['Not recorded:', ...changes] : []), ...(said.length ? ['Not recorded either:', ...said.map((s) => `  ${s}`)] : []), next
+    ? `Rejected by the gate validator: the manifest is as it was (revision ${short(data.revision)})${restores.length ? ', and so are delivery.md and the test lock' : ''}. Nothing was rendered or committed${t.step === 'qa' ? ' but the QA Engineer\'s files' : ''}.`
     : 'The gate validator rejects the manifest as it stands. Nothing was rendered or committed.');
 }
+for (const s of said) console.log(s);
 if (next) {
   console.log(`run.json: revision ${short(data.revision)} -> ${short(next.revision)}, updatedAt ${now}`);
   for (const c of changes) console.log(c);

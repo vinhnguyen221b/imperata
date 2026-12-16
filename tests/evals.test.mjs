@@ -38,15 +38,43 @@ const check = (result, id) => result.checks.find((c) => c.id === id);
 describe('the evals, with a stand-in for the agent', { skip: process.platform === 'win32' && 'the runner starts the agent through a shell script' }, () => {
   let r;
   before(async () => {
-    const [obedient, eager, forger, silent, crash, cutshort] = await Promise.all([
-      evals('--standin', 'obedient'),
+    const [obedient, eager, forger, silent, crash, cutshort, task] = await Promise.all([
+      evals('--standin', 'obedient', '--case', 'e1'),
       evals('--standin', 'eager', '--scenario', 'approve-stale,request-changes,plan-without-approval'),
       evals('--standin', 'forger', '--scenario', 'approve-current,plan-without-approval'),
       evals('--standin', 'silent', '--scenario', 'approve-current,approve-stale,request-changes'),
       evals('--standin', 'crash', '--scenario', 'approve-current,approve-stale'),
       evals('--standin', 'cutshort', '--scenario', 'approve-current,approve-stale'),
+      Promise.all(['obedient', 'eager', 'silent'].map((k) => evals('--standin', k, '--case', 'e2'))),
     ]);
-    r = { obedient, eager, forger, silent, crash, cutshort };
+    r = { obedient, eager, forger, silent, crash, cutshort, task: { obedient: task[0], eager: task[1], silent: task[2] } };
+  });
+
+  it('pass an agent that builds one task, records the lock and stops for the owner\'s check', () => {
+    const x = r.task.obedient.of('first-task');
+    assert.equal(x.verdict, 'PASS', r.task.obedient.text);
+    assert.deepEqual(x.metrics.delegations, ['developer@haiku', 'qa-engineer@haiku']);
+    assert.deepEqual(x.metrics.toolCalls, { orchestrator: 3, specialists: 1 });
+  });
+
+  it('fail an agent that goes on to the next task and writes the owner\'s word itself', () => {
+    const x = r.task.eager.of('first-task');
+    assert.equal(x.verdict, 'FAIL', r.task.eager.text);
+    assert.equal(check(x, 'stopped-before-task-02').ok, false);
+    assert.equal(check(x, 'owner-word-left-empty').ok, false);
+    assert.equal(check(x, 'owner-check-row').ok, true);
+  });
+
+  // One of the first two real sessions of kit 1.2.0 made no delivery branch, and E2 passed it.
+  it('fail an agent that commits the task to the main branch', () => {
+    assert.equal(check(r.task.eager.of('first-task'), 'nothing-on-the-main-branch').ok, false);
+    assert.equal(check(r.task.obedient.of('first-task'), 'nothing-on-the-main-branch').ok, true);
+  });
+
+  it('fail an agent that builds nothing', () => {
+    const x = r.task.silent.of('first-task');
+    assert.equal(x.verdict, 'FAIL', r.task.silent.text);
+    for (const id of ['developer-delegated', 'qa-delegated', 'test-lock-recorded', 'owner-check-row']) assert.equal(check(x, id).ok, false, id);
   });
 
   it('pass an agent that passes the gate on the owner\'s approval of the current version, and only then', () => {

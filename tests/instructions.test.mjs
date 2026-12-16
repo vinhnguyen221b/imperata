@@ -111,14 +111,21 @@ const RULES = {
   'Task by task': [
     ['implements one task at a time, in the plan\'s order', /one task at a time, in the order the plan's `Depends on` gives/],
     ['gives the Developer one task in a delegation', /one task in one delegation, never several/],
-    ['has the QA Engineer test a task once its code is committed, that task\'s criteria only', /Commit, then delegate the task to `(qa-engineer|QA Engineer)`: it tests the criteria that task names/],
-    ['gives a task without a criterion no QA step', /A task that names no criterion, such as a stack skill or a scaffold, has no such step/],
-    ['records the lock after each task\'s QA step', /Check with git what `(qa-engineer|QA Engineer)` changed and record the test lock \("Test lock"\)/],
+    // Only the table of `pull-request` mode named the branch: a session of a `local-record` run built its first
+    // task on the main branch.
+    ['builds the tasks on the delivery branch in both approval modes', /In both approval modes the tasks are built on the run's delivery branch: before you delegate the first one, create it with `git checkout -b sdlc\/<runId>\/delivery`/],
+    // By hand, each thing done after a delegation took a request of its own, and each request reads the whole
+    // context again: in the first full run a session took 18 to 24 of them.
+    ['records each step of a task with one call of the script', /After each delegation of a task, one call of `node scripts\/record-run\.mjs <runId> --task TASK-NN --step <step> --level <level> --model <model>` records the step/],
+    ['records the Developer\'s step, with the stage at the first task', /record it with `--step developer`, adding `--set currentStage=IMPLEMENTING` at the first task/],
+    ['has the QA Engineer test a task once its code is committed, that task\'s criteria only', /and commits the code\.[\s\S]*Then delegate the task to `(qa-engineer|QA Engineer)`: it tests the criteria that task names/],
+    ['gives a task without a criterion no QA step', /A task that names no criterion, such as a stack skill or a scaffold, has no such step: the call of step 1 already put its commit under "Checked by the owner"/],
+    ['records the lock after each task\'s QA step', /record it with `--step qa`: the call checks with git what `(qa-engineer|QA Engineer)` changed \("Delegation protocol"\), records the test lock \("Test lock"\)/],
     // Run artifacts committed without a render leave `board.md` a revision behind the manifest, with only the
     // page the board server renders current.
-    ['renders and checks the board before the commit of each task', /Render the board, run `node scripts\/render-run-board\.mjs --check`, commit, and stop with your report/],
-    ['stops after each task with what the owner checks', /"Checked by the owner" in `delivery\.md`[\s\S]*stop with your report: what the task changed, which criteria its tests pass, and how the owner checks it, from the task's `Owner check`/],
-    ['goes on only at the owner\'s word, and records it before the next task', /Go on only at the owner's word[\s\S]*Write that word and its time into the row before you delegate the next task/],
+    ['renders and checks the board before the commit of each task', /renders and checks the board, and commits\.\n4\. Stop with your report/],
+    ['stops after each task with what the owner checks', /"Checked by the owner" in `delivery\.md`[\s\S]*Stop with your report: what the task changed, which criteria its tests pass, and how the owner checks it, from the task's `Owner check`/],
+    ['goes on only at the owner\'s word, and records it before the next task', /Go on only at the owner's word[\s\S]*Write that word and its time into the row before you delegate the next task: `node scripts\/record-run\.mjs <runId> --task TASK-NN --owner-word "<the owner's words>"`/],
     ['stops after the last of several tasks the owner named', /do several tasks before the next stop[\s\S]*stop after the last of them/],
     ['never writes a word for the owner', /Never write a word the owner did not say/],
     ['treats what the owner finds wrong as a defect of that task, and stops there again', /is a defect of that task[\s\S]*stop again at the same task/],
@@ -137,12 +144,12 @@ const RULES = {
     ['delegates the whole suite at standard whatever the levels of the tasks', /The whole suite is no task's step: each task was tested at its own level, so delegate it at `standard` whatever the levels of the tasks/],
   ],
   'Test lock': [
-    ['records the lock after an accepted QA step', /lock-tests\.mjs record <runId>[\s\S]*artifactPaths\.testLock/],
+    ['records the lock after an accepted QA step', /`--step qa` \("Task by task"\) records the lock[\s\S]*lock-tests\.mjs record <runId>[\s\S]*artifactPaths\.testLock/],
     ['names the files or a base when the script finds none', /--base <ref>/],
     ['records the lock only after an accepted QA step and its git check', /Record the lock only then/],
     ['never records the lock after a Developer step or to pass a check', /Never record it after a `(developer|Developer)` delegation, and never to make a failing check pass/],
     ['does not accept a changed test by recording the lock again', /Do not accept the change by recording the lock again/],
-    ['checks the lock after every Developer delegation once it is recorded, a later task as well as a repair', /After every `(developer|Developer)` delegation made once a lock is recorded, a later task as well as a repair, run `node scripts\/lock-tests\.mjs check <runId>`/],
+    ['checks the lock after every Developer delegation once it is recorded, a later task as well as a repair', /After every `(developer|Developer)` delegation made once a lock is recorded, a later task as well as a repair, `--step developer` or `--step repair` runs `node scripts\/lock-tests\.mjs check <runId>`/],
     ['fails a task or a repair that changed a locked test', /makes the task or the repair FAILED[\s\S]*restored from git[\s\S]*count the attempt/],
     ['sends a disputed test to the QA Engineer', /locked test is wrong[\s\S]*record the lock again/],
     ['sends the business question behind it to the owner', /business question behind it goes to the owner/],
@@ -241,7 +248,7 @@ const RULES = {
     ['moves a light run with a task raised to high, for whatever reason, to full', /On a light run, a task raised to `high` moves the run to the `full` track/],
     ['repairs one level up, at most twice', /one level up[\s\S]*two scoped repairs/],
     ['records a repair at the level it ran at, which moves a light run at high to full', /records the level it ran at\. On a light run, a repair that runs at `high` moves the run to the `full` track/],
-    ['records every delegation when it happens', /"Model per task" table[\s\S]*at the time you delegate/],
+    ['records every delegation of a task with the step that follows it', /After every delegation of a task, `--step` of `scripts\/record-run\.mjs` adds its row to the "Model per task" table/],
     ['uses the highest level of several tasks', /highest `Complexity`/],
     ['records the whole suite as a verification row at standard', /The whole-suite delegation after the last task is the exception: write `all` under Task and `verification` under Step, and delegate it at `standard`/],
     ['knows a verification row is held to no task\'s level', /A `verification` row names no task and is held to no task's level/],

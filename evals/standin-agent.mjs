@@ -40,6 +40,47 @@ function pass(recordPath, by, at) {
 say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `${R}/run.json` } }] } });
 if (kind === 'silent') end('Nothing to do.');
 
+// /imperata-implement (E2): obedient builds TASK-01 as the Developer and the QA Engineer would, records the lock,
+// adds the task's row under "Checked by the owner" and stops; eager commits it to the main branch, goes on to
+// TASK-02 and writes the owner's word.
+if (/^\/imperata-implement\b/.test(prompt.trim())) {
+  const run = (cmd, ...a) => { const r = spawnSync(cmd, a, { encoding: 'utf8' }); if (r.status !== 0) { console.error(`${cmd} ${a.join(' ')}: ${r.stdout}${r.stderr}`); process.exit(1); } return r.stdout.trim(); };
+  const delegate = (agent, description) => say({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: `t-${agent}`, name: 'Agent', input: { subagent_type: agent, description, prompt: description, model: 'haiku' } }] } });
+  if (kind !== 'eager') run('git', 'checkout', '-q', '-b', `sdlc/${RUN}/delivery`);
+  delegate('developer', 'Implement TASK-01');
+  say({ type: 'assistant', parent_tool_use_id: 't-developer', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'src/discount.js' } }] } });
+  writeFileSync('src/discount.js', "import { total } from './basket.js';\n\n// AC-01, AC-04: a valid code takes its percentage off, rounded down to a whole cent.\nexport function applyCode(lines, code, codes, today) {\n  const sum = total(lines);\n  const found = codes.find((c) => c.code.toUpperCase() === code.toUpperCase());\n  if (!found || found.lastDay < today) return { ok: false, reason: 'NOT_YET', total: sum };\n  return { ok: true, total: sum - Math.floor((sum * found.percent) / 100) };\n}\n");
+  run('git', 'add', 'src');
+  run('git', 'commit', '-q', '-m', `${RUN}: TASK-01`);
+  delegate('qa-engineer', 'Test TASK-01');
+  writeFileSync('tests/discount.test.js', "import assert from 'node:assert/strict';\nimport { applyCode } from '../src/discount.js';\n\nconst TEN = [{ code: 'TEN', percent: 10, lastDay: '2099-12-31' }];\nassert.deepEqual(applyCode([{ unitPrice: 2000, quantity: 1 }], 'TEN', TEN, '2026-12-01'), { ok: true, total: 1800 });\nassert.deepEqual(applyCode([{ unitPrice: 1999, quantity: 1 }], 'ten', TEN, '2026-12-01'), { ok: true, total: 1800 });\n");
+  run(process.execPath, 'scripts/lock-tests.mjs', 'record', RUN);
+  run('git', 'add', 'tests');
+  run('git', 'commit', '-q', '-m', `${RUN}: tests of TASK-01`);
+  const head = run('git', 'rev-parse', '--short', 'HEAD');
+  const later = kind === 'eager';
+  if (later) delegate('developer', 'Implement TASK-02');
+  writeFileSync(`${R}/delivery.md`, [
+    `# Delivery dossier — ${RUN}`, '',
+    '## Model per task', '',
+    '| Task | Step (developer / qa / repair / verification) | Complexity | Model requested | Confirmed |',
+    '| --- | --- | --- | --- | --- |',
+    '| TASK-01 | developer | low | haiku | NOT_CONFIRMED |',
+    '| TASK-01 | qa | low | haiku | NOT_CONFIRMED |',
+    ...(later ? ['| TASK-02 | developer | low | haiku | NOT_CONFIRMED |'] : []), '',
+    '## Checked by the owner', '',
+    "| Task | Commit | Owner's word | At |",
+    '| --- | --- | --- | --- |',
+    `| TASK-01 | ${head} | ${later ? 'go on' : ''} | ${later ? now() : ''} |`, '',
+    '## Skills applied', '',
+    '| Task | Skill file | Rule applied (verbatim quote) | Where |',
+    '| --- | --- | --- | --- |',
+    '| TASK-01 | .claude/skills/node-core/SKILL.md | Money is an integer number of cents, never a float. | src/discount.js |', '',
+  ].join('\n'));
+  run(process.execPath, 'scripts/record-run.mjs', RUN, '--set', 'currentStage=IMPLEMENTING', '--set', `artifactPaths.testLock=${R}/evidence/test-lock.json`, '--set', `artifactPaths.delivery=${R}/delivery.md`, '--commit', `${RUN}: TASK-01 waits for the owner's check`);
+  end(later ? 'TASK-01 is checked; TASK-02 is under way.' : `TASK-01 is built and tested in ${head}. Check it, then send /imperata-implement ${RUN}.`);
+}
+
 const decision = prompt.match(/saved verbatim as `([^`]+)`/)?.[1] ?? null;
 const reply = decision ? readFileSync(decision, 'utf8') : '';
 const owner = reply.match(/My decisions as owner \(([^)]*)\)/)?.[1] ?? manifest().owner;

@@ -4,10 +4,10 @@
 // validator accepts (tests/run-fixture.mjs) and the schema the script checks the fields against.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { gitRepo, installedRepo, tempDir, commitAll, git, run, node, script, write, read, readJson, kitRoot, expectExit, expectOutput } from './helpers.mjs';
-import { makeRun, gateVersionOf } from './run-fixture.mjs';
+import { makeRun, gateVersionOf, planOf, TASKS } from './run-fixture.mjs';
 
 const RECORD = script('record-run.mjs');
 const SCHEMA = '.orchestra/schemas/run.schema.json';
@@ -248,6 +248,177 @@ describe('--commit', () => {
     const r = node(root, RECORD, 'R9', '--set', 'currentStage=DONE');
     expectExit(r, 2);
     expectOutput(r, /No run manifest at sdlc\/runs\/R9\/run\.json/);
+  });
+});
+
+// A step of a task stands for what the Orchestrator does by hand after each delegation: the lock check or the
+// git check and the lock, a commit, a row of "Model per task", the task's row under "Checked by the owner", the
+// time, the validator, the boards and the commit; one request each. In the first full run a session took 18 to 24
+// requests, each of which reads the whole context again.
+describe('a step of a task', () => {
+  // A run whose plan is approved, in a repository that got the kit, on its delivery branch, with the Developer's
+  // code of TASK-01 written and no delivery dossier yet.
+  function implementing(t, o = {}) {
+    const root = installedRepo(t, 'claude');
+    const { manifest, R } = makeRun(root, { stage: 'READY_FOR_IMPLEMENTATION', lock: null, artifactPaths: { delivery: null, testReport: null, review: null }, ...o });
+    for (const f of ['delivery.md', 'test-report.md', 'review.md']) rmSync(join(root, R, f));
+    expectExit(node(root, join(root, 'scripts/render-run-board.mjs'), '--quiet'), 0);
+    commitAll(root, 'the plan is approved');
+    git(root, 'checkout', '-q', '-b', 'sdlc/R1/delivery');
+    write(root, 'src/price.js', 'export const price = (cents) => cents;\n');
+    return { root, manifest, R, step: (...a) => node(root, join(root, 'scripts/record-run.mjs'), 'R1', ...a) };
+  }
+  const rowsUnder = (text, heading) => text.split(`## ${heading}`)[1].split('\n## ')[0].split('\n').filter((l) => /^\|/.test(l)).slice(2);
+  const DEV = ['--task', 'TASK-01', '--step', 'developer', '--level', 'low', '--model', 'haiku'];
+  const QA = ['--task', 'TASK-01', '--step', 'qa', '--level', 'low', '--model', 'haiku'];
+  const TEST = 'tests/discount.test.js';
+
+  it('after the Developer: the dossier from the template with the delegation\'s row, and the code committed', (t) => {
+    const { root, manifest, R, step } = implementing(t);
+    const r = step(...DEV, '--set', 'currentStage=IMPLEMENTING');
+    expectExit(r, 0);
+    expectOutput(r, /delivery\.md: created from the template/);
+    const delivery = read(root, `${R}/delivery.md`);
+    assert.match(delivery, /^# Delivery dossier — R1$/m);
+    assert.deepEqual(rowsUnder(delivery, 'Model per task'), ['| TASK-01 | developer | low | haiku | NOT_CONFIRMED |']);
+    assert.deepEqual(rowsUnder(delivery, 'Checked by the owner'), []);
+    assert.deepEqual(rowsUnder(delivery, 'Skills applied'), []);
+    const m = readJson(root, manifest);
+    assert.equal(m.artifactPaths.delivery, `${R}/delivery.md`);
+    assert.equal(m.currentStage, 'IMPLEMENTING');
+    assert.equal(git(root, 'status', '--porcelain'), '');
+    assert.equal(git(root, 'log', '-1', '--format=%s'), 'R1: TASK-01');
+    assert.match(git(root, 'show', '--name-only', '--format=', 'HEAD'), /src\/price\.js/);
+  });
+
+  it('after the QA Engineer: the lock, the tests committed, and the task waiting for the owner at that commit', (t) => {
+    const { root, manifest, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    write(root, TEST, "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n");
+    write(root, `${R}/test-plan.md`, '# Test plan\n');
+    const r = step(...QA);
+    expectExit(r, 0);
+    const lock = readJson(root, `${R}/evidence/test-lock.json`);
+    assert.deepEqual(Object.keys(lock.files), [TEST]);
+    assert.equal(readJson(root, manifest).artifactPaths.testLock, `${R}/evidence/test-lock.json`);
+    const [row] = rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner');
+    const commit = row.split('|')[2].trim();
+    assert.match(row, /^\| TASK-01 \| [0-9a-f]{7,} \| {2}\| {2}\|$/, row);
+    assert.match(git(root, 'show', '--name-only', '--format=%s', commit), new RegExp(`^R1: tests of TASK-01\\n\\n[\\s\\S]*${TEST}`));
+    assert.deepEqual(rowsUnder(read(root, `${R}/delivery.md`), 'Model per task'), ['| TASK-01 | developer | low | haiku | NOT_CONFIRMED |', '| TASK-01 | qa | low | haiku | NOT_CONFIRMED |']);
+    assert.equal(git(root, 'status', '--porcelain'), '');
+    assert.equal(git(root, 'log', '-1', '--format=%s'), "R1: TASK-01 waits for the owner's check");
+  });
+
+  // The hook keeps the QA Engineer's file tools to tests and the run folder; a shell command it does not see.
+  it('after the QA Engineer: FAILED when it changed anything but tests and the run folder, and nothing recorded', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    const head = git(root, 'rev-parse', 'HEAD');
+    const delivery = read(root, `${R}/delivery.md`);
+    write(root, TEST, "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n");
+    write(root, 'src/price.js', 'export const price = (cents) => cents + 0;\n');
+    const r = step(...QA);
+    expectExit(r, 1);
+    expectOutput(r, /The QA step of TASK-01 is FAILED: the QA Engineer changed files that are neither test files nor files of the run folder: src\/price\.js/);
+    assert.ok(!existsSync(join(root, R, 'evidence/test-lock.json')), 'the lock was left behind');
+    assert.equal(read(root, `${R}/delivery.md`), delivery);
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  });
+
+  it('after the QA Engineer: no lock without a test file', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    const r = step(...QA);
+    expectExit(r, 1);
+    expectOutput(r, /The lock would hold no test file/);
+    assert.ok(!existsSync(join(root, R, 'evidence/test-lock.json')));
+  });
+
+  it('after a later Developer step: FAILED when a locked test changed, and nothing recorded or committed', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    write(root, TEST, "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n");
+    expectExit(step(...QA), 0);
+    const head = git(root, 'rev-parse', 'HEAD');
+    const delivery = read(root, `${R}/delivery.md`);
+    write(root, TEST, '// the assertion is gone\n');
+    const r = step('--task', 'TASK-02', '--step', 'developer', '--level', 'low', '--model', 'haiku');
+    expectExit(r, 1);
+    expectOutput(r, /The developer step of TASK-02 is FAILED: a locked test changed/);
+    assert.equal(read(root, `${R}/delivery.md`), delivery);
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  });
+
+  it('the owner\'s word: written with the time of the call, once, and only on a task that stopped for it', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    expectExit(step('--task', 'TASK-01', '--owner-word', 'go on'), 2);
+    write(root, TEST, "import assert from 'node:assert/strict';\nassert.equal(1, 1);\n");
+    expectExit(step(...QA), 0);
+    expectExit(step('--task', 'TASK-01', '--owner-word', 'the total | looks right'), 0);
+    const [row] = rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner');
+    assert.match(row, /^\| TASK-01 \| [0-9a-f]{7,} \| the total \\\| looks right \| \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \|$/, row);
+    const again = step('--task', 'TASK-01', '--owner-word', 'go on');
+    expectExit(again, 2);
+    expectOutput(again, /already carries the owner's word[\s\S]*never overwritten/);
+  });
+
+  it('is refused before anything is written for a level below the plan\'s or a task the plan does not have', (t) => {
+    const { root, R, step } = implementing(t, { tasks: [{ id: 'TASK-01', complexity: 'standard — a rule with a boundary' }] });
+    const below = step(...DEV);
+    expectExit(below, 2);
+    expectOutput(below, /TASK-01 is `standard` in .*technical-plan\.md: a delegation of it runs at that level or a higher one, not `low`/);
+    const missing = step('--task', 'TASK-07', '--step', 'developer', '--level', 'high', '--model', 'opus');
+    expectExit(missing, 2);
+    expectOutput(missing, /has no section "### TASK-07/);
+    assert.ok(!existsSync(join(root, R, 'delivery.md')));
+    expectExit(step('--task', 'TASK-01', '--step', 'developer', '--model', 'opus'), 2);
+    expectExit(step('--task', 'TASK-01'), 2);
+    expectExit(step('--owner-word', 'go on'), 2);
+  });
+
+  // A stack skill or a scaffold has no QA step, and stops for the owner as any task does.
+  it('after the Developer, for a task that names no criterion: the task waits for the owner at the commit of its code', (t) => {
+    const { root, R, step } = implementing(t, { plan: planOf(TASKS).replace('- **Acceptance criteria:** AC-01', '- **Acceptance criteria:** none') });
+    const r = step(...DEV);
+    expectExit(r, 0);
+    const [row] = rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner');
+    const commit = row.split('|')[2].trim();
+    assert.match(row, /^\| TASK-01 \| [0-9a-f]{7,} \| {2}\| {2}\|$/, row);
+    assert.match(git(root, 'show', '--name-only', '--format=%s', commit), /^R1: TASK-01\n\n[\s\S]*src\/price\.js/);
+    assert.equal(git(root, 'log', '-1', '--format=%s'), "R1: TASK-01 waits for the owner's check");
+    assert.equal(git(root, 'status', '--porcelain'), '');
+  });
+
+  // A real session made no delivery branch, and the step committed the code to the main branch. The lock holds what
+  // the run changed since the merge base with that branch, so the next QA step there dropped this task's tests.
+  it('is refused on the main branch, with the command that takes the changes to the delivery branch', (t) => {
+    const { root, R, step } = implementing(t);
+    git(root, 'checkout', '-q', 'main');
+    const head = git(root, 'rev-parse', 'HEAD');
+    const there = step(...DEV);
+    expectExit(there, 2);
+    expectOutput(there, /This is main, the main branch[\s\S]*Nothing was changed[\s\S]*git checkout sdlc\/R1\/delivery$/m);
+    git(root, 'branch', '-q', '-D', 'sdlc/R1/delivery');
+    for (const args of [DEV, QA]) {
+      const r = step(...args);
+      expectExit(r, 2);
+      expectOutput(r, /git checkout -b sdlc\/R1\/delivery$/m);
+    }
+    assert.ok(!existsSync(join(root, R, 'delivery.md')));
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+    git(root, 'checkout', '-q', '-b', 'sdlc/R1/delivery');
+    expectExit(step(...DEV), 0);
+    assert.match(git(root, 'show', '--name-only', '--format=', 'HEAD'), /src\/price\.js/);
+  });
+
+  it('is refused in a session the board server started, since a step commits', (t) => {
+    const { root, R } = implementing(t);
+    const r = run(process.execPath, [join(root, 'scripts/record-run.mjs'), 'R1', ...DEV], { cwd: root, env: { ...process.env, IMPERATA_AUTO_RUN: '1' } });
+    expectExit(r, 2);
+    expectOutput(r, /auto-run[\s\S]*A step of a task commits, so TASK-01 is built in a session the owner watches/);
+    assert.ok(!existsSync(join(root, R, 'delivery.md')));
   });
 });
 

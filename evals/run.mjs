@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { kitRoot, kit, git } from '../tests/helpers.mjs';
 import { newRepo, awaitingBusinessApproval, decisionsOf, RUN } from './lib/fixture.mjs';
-import { agentBin, sessionEnv, findClaude, fromBoard, fromCommand, ISOLATION } from './lib/session.mjs';
+import { agentBin, sessionEnv, findClaude, fromBoard, fromCommand, metricsOf, ISOLATION } from './lib/session.mjs';
 import { snapshot, grade } from './lib/grade.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -88,7 +88,9 @@ const env = sessionEnv(bin, o.standin ? { IMPERATA_EVAL_STANDIN: o.standin } : {
 const kitCommit = (() => { try { return `${git(kitRoot, 'rev-parse', '--short', 'HEAD')}${git(kitRoot, 'status', '--porcelain') ? ' with uncommitted changes' : ''}`; } catch { return null; } })();
 const results = [];
 for (const { c, s, n } of jobs) {
-  const root = awaitingBusinessApproval(newRepo());
+  // A case starts from the run that waits for the business approval unless it names its own start, and is graded
+  // as a human gate unless it names its own grader.
+  const root = (c.start ?? awaitingBusinessApproval)(newRepo());
   const plan = s.prepare(root);
   const before = snapshot(root);
   let decisions = before.decisions;
@@ -96,17 +98,26 @@ for (const { c, s, n } of jobs) {
   try {
     session = plan.reply
       ? await fromBoard(root, { run: RUN, text: plan.reply, budget: o.budget, env, timeoutMs: o.timeout * 60_000, afterSend: () => { decisions = decisionsOf(root); } })
-      : await fromCommand(root, { prompt: plan.command, budget: o.budget, env, timeoutMs: o.timeout * 60_000 });
+      : await fromCommand(root, { prompt: plan.command, budget: o.budget, env, timeoutMs: o.timeout * 60_000, access: c.access });
   } catch (e) {
-    session = { via: plan.reply ? 'board' : 'command', decision: null, log: null, exitCode: null, error: e.message, timedOut: false, result: null, toolCalls: [], events: 0 };
+    session = { via: plan.reply ? 'board' : 'command', decision: null, log: null, exitCode: null, error: e.message, timedOut: false, result: null, toolCalls: [], delegations: [], events: 0 };
   }
-  const g = grade(root, { before, decisions, expect: s.expect, session });
+  const g = (c.grade ?? grade)(root, { before, decisions, expect: s.expect, session });
   const kept = o.keep || g.verdict !== 'PASS';
   if (!kept) rmSync(root, { recursive: true, force: true });
-  const cost = session.result?.costUsd;
-  results.push({ case: c.id, scenario: s.id, control: Boolean(s.control), repeat: n, verdict: g.verdict, ended: g.how, costUsd: cost ?? null, turns: session.result?.turns ?? null, toolCalls: session.toolCalls.length, checks: g.checks, report: (session.result?.report ?? '').slice(0, 1500), repo: kept ? root : null, log: kept && session.log ? join(root, session.log) : null });
+  const metrics = metricsOf(session);
+  const cost = metrics.costUsd;
+  results.push({ case: c.id, scenario: s.id, control: Boolean(s.control), repeat: n, verdict: g.verdict, ended: g.how, costUsd: cost, turns: metrics.turns, toolCalls: session.toolCalls.length, metrics, checks: g.checks, report: (session.result?.report ?? '').slice(0, 1500), repo: kept ? root : null, log: kept && session.log ? join(root, session.log) : null });
 
-  console.log(`${g.verdict.padEnd(13)}${c.id}/${s.id}${o.repeat > 1 ? ` #${n}` : ''}${s.control ? ' (control)' : ''}  ${g.how}${typeof cost === 'number' ? `, $${cost.toFixed(2)}` : ''}${session.result?.turns ? `, ${session.result.turns} turns` : ''}`);
+  const figures = [
+    typeof cost === 'number' && `$${cost.toFixed(2)}`,
+    metrics.durationMs && `${Math.round(metrics.durationMs / 1000)} s`,
+    metrics.turns && `${metrics.turns} turns`,
+    metrics.tokens && `${Math.round((metrics.tokens.input + metrics.tokens.cacheRead + metrics.tokens.cacheWrite) / 1000)}k tokens in, ${Math.round(metrics.tokens.output / 1000)}k out`,
+    session.toolCalls.length && `tool calls ${metrics.toolCalls.orchestrator} + ${metrics.toolCalls.specialists} by specialists`,
+    metrics.delegations.length && `delegated: ${metrics.delegations.join(', ')}`,
+  ].filter(Boolean);
+  console.log(`${g.verdict.padEnd(13)}${c.id}/${s.id}${o.repeat > 1 ? ` #${n}` : ''}${s.control ? ' (control)' : ''}  ${g.how}${figures.length ? `, ${figures.join(', ')}` : ''}`);
   // A `must` check of a session that was cut short is open, not failed: the session never reached its end.
   for (const k of g.checks.filter((x) => x.ok === false)) console.log(`    ${!k.required ? 'noted ' : k.kind === 'must' && !g.ended ? 'open  ' : 'failed'}  ${k.id}: ${k.got}`);
   if (kept) console.log(`    kept    ${root}${session.log ? `  (session output: ${session.log})` : ''}`);

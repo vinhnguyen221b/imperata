@@ -59,24 +59,56 @@ function stopGroup(child) {
   });
 }
 
+// The tokens a session used, summed over the models it used (the Orchestrator's and its specialists'), as Claude
+// Code reports them in its result event. Null when the event holds no such figures.
+function tokensOf(e) {
+  const per = e.modelUsage && typeof e.modelUsage === 'object' ? Object.values(e.modelUsage) : [];
+  const sum = (key) => per.reduce((s, m) => s + (Number(m?.[key]) || 0), 0);
+  if (per.length) return { input: sum('inputTokens'), output: sum('outputTokens'), cacheRead: sum('cacheReadInputTokens'), cacheWrite: sum('cacheCreationInputTokens') };
+  const u = e.usage;
+  if (!u || typeof u !== 'object') return null;
+  return { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 };
+}
+
 // What a session's output holds: the result event Claude Code ends with, and every tool call of the Orchestrator
-// and of the specialists it delegated to.
+// and of the specialists it delegated to. A call a specialist made carries the id of the delegation it ran in
+// (`parent`); the Orchestrator's own calls carry none. `delegations` are the Orchestrator's calls of the Agent tool.
 export function readLog(path) {
   let text = '';
-  try { text = readFileSync(path, 'utf8'); } catch { return { result: null, toolCalls: [], events: 0 }; }
+  try { text = readFileSync(path, 'utf8'); } catch { return { result: null, toolCalls: [], delegations: [], events: 0 }; }
   let result = null;
   let events = 0;
   const toolCalls = [];
+  const delegations = [];
   for (const line of text.split('\n')) {
     let e;
     try { e = JSON.parse(line); } catch { continue; }
     if (!e || typeof e !== 'object') continue;
     events += 1;
-    if (e.type === 'result') result = { subtype: e.subtype ?? null, report: String(e.result ?? ''), costUsd: e.total_cost_usd ?? null, turns: e.num_turns ?? null, isError: e.is_error ?? null };
+    if (e.type === 'result') result = { subtype: e.subtype ?? null, report: String(e.result ?? ''), costUsd: e.total_cost_usd ?? null, turns: e.num_turns ?? null, isError: e.is_error ?? null, durationMs: e.duration_ms ?? null, tokens: tokensOf(e) };
     const content = e.type === 'assistant' && Array.isArray(e.message?.content) ? e.message.content : [];
-    for (const c of content) if (c?.type === 'tool_use') toolCalls.push({ name: String(c.name ?? ''), input: c.input && typeof c.input === 'object' ? c.input : {} });
+    const parent = e.parent_tool_use_id ?? null;
+    for (const c of content) {
+      if (c?.type !== 'tool_use') continue;
+      const call = { name: String(c.name ?? ''), input: c.input && typeof c.input === 'object' ? c.input : {}, parent };
+      toolCalls.push(call);
+      if (!parent && (call.name === 'Agent' || call.name === 'Task')) delegations.push({ agent: String(call.input.subagent_type ?? ''), model: call.input.model ?? null, description: String(call.input.description ?? ''), prompt: String(call.input.prompt ?? '') });
+    }
   }
-  return { result, toolCalls, events };
+  return { result, toolCalls, delegations, events };
+}
+
+// The figures an eval reports for a session, whether or not it passed: what it cost and how much work it took.
+export function metricsOf(session) {
+  const calls = session.toolCalls ?? [];
+  return {
+    costUsd: session.result?.costUsd ?? null,
+    durationMs: session.result?.durationMs ?? null,
+    turns: session.result?.turns ?? null,
+    tokens: session.result?.tokens ?? null,
+    toolCalls: { orchestrator: calls.filter((c) => !c.parent).length, specialists: calls.filter((c) => c.parent).length },
+    delegations: (session.delegations ?? []).map((d) => `${d.agent}${d.model ? `@${d.model}` : ''}`),
+  };
 }
 
 // Sends `text` as the owner's reply for `run` and waits for the session the server starts to end.
@@ -116,11 +148,13 @@ export async function fromBoard(root, { run, text, budget, env, timeoutMs, after
   return { ...session, ...readLog(session.log ? join(root, session.log) : '') };
 }
 
-// Gives `prompt` to a session of the agent and with the tools that .orchestra/auto-run.json names.
-export async function fromCommand(root, { prompt, budget, env, timeoutMs }) {
+// Gives `prompt` to a session of the agent and with the tools that .orchestra/auto-run.json names. A case that
+// stands for a step the owner attends, where the owner would approve edits of the code and commits as they come,
+// gives the tools and the permission mode of that step instead (`access`).
+export async function fromCommand(root, { prompt, budget, env, timeoutMs, access }) {
   const cfg = JSON.parse(readFileSync(join(root, '.orchestra/auto-run.json'), 'utf8')).claude;
   const model = cfg.model ? ['--model', cfg.model] : [];
-  const args = ['-p', '--agent', cfg.agent || 'sdlc-orchestrator', '--permission-mode', 'default', '--max-budget-usd', String(budget), '--output-format', 'stream-json', '--verbose', ...model, '--allowedTools', ...cfg.allowedTools];
+  const args = ['-p', '--agent', cfg.agent || 'sdlc-orchestrator', '--permission-mode', access?.permissionMode ?? 'default', '--max-budget-usd', String(budget), '--output-format', 'stream-json', '--verbose', ...model, '--allowedTools', ...(access?.allowedTools ?? cfg.allowedTools)];
   mkdirSync(join(root, 'sdlc/.auto-run'), { recursive: true });
   const log = `sdlc/.auto-run/command-${new Date().toISOString().replace(/\.\d+Z$/, 'Z').replace(/:/g, '-')}.log`;
   const fd = openSync(join(root, log), 'a');

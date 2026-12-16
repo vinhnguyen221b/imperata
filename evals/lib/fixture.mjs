@@ -19,7 +19,7 @@ const PRODUCT = {
 
 A fictional shop basket, used to evaluate the Imperata kit. Read \`docs/requirements.md\` first.
 `,
-  'package.json': `${JSON.stringify({ name: 'basket', version: '1.0.0', private: true, type: 'module', scripts: { test: 'node tests/basket.test.js' } }, null, 2)}\n`,
+  'package.json': `${JSON.stringify({ name: 'basket', version: '1.0.0', private: true, type: 'module', scripts: { test: 'node --test' } }, null, 2)}\n`,
   'docs/requirements.md': `# Basket — requirements
 
 Version 1.0. Every rule here is confirmed unless it says "open".
@@ -268,6 +268,98 @@ export function awaitingBusinessApproval(root) {
   write(root, `${R}/run.json`, `${JSON.stringify(MANIFEST, null, 2)}\n`);
   render(root);
   commit(root, `${RUN}: the specification waits for the business approval`);
+  return root;
+}
+
+// The technical plan the owner approved: two small tasks, the second after the first.
+export const PLAN = `# Technical plan — ${RUN}
+
+Status: approved.
+
+## Approach
+
+1. One pure function \`applyCode\` in \`src/discount.js\`, beside \`total\` in \`src/basket.js\`: it takes the lines of the basket, the code the customer typed, the codes that exist and the date of today, and returns the result.
+2. The valid code first (TASK-01), then the refusals (TASK-02).
+
+## Components touched
+
+| Path | Change (new / modify / delete) | Bounded context |
+| --- | --- | --- |
+| \`src/discount.js\` | new | Basket |
+
+## Contracts, data and invariants
+
+- API and typed contracts: \`applyCode(lines, code, codes, today)\`; \`codes\` is a list of \`{ code, percent, lastDay }\` with \`lastDay\` as \`YYYY-MM-DD\`; it returns \`{ ok: true, total }\` or \`{ ok: false, reason, total }\`, where \`total\` is the total of the basket unchanged
+- Data changes, migration and rollback: none
+- Invariants enforced on the server: money in whole cents; the discount rounded down (BR-13)
+- Authorization boundaries and the security-sensitive areas of \`.orchestra/project.md\`: none
+- Concurrency control: none
+
+## Decisions
+
+| ID | Decision | Alternatives rejected | Security-sensitive area | Needs approval from |
+| --- | --- | --- | --- | --- |
+| ADR-01 | The date of today is an argument of \`applyCode\`, never read from the clock inside it | reading the clock in the rule | no | owner |
+
+## Tasks
+
+### TASK-01 — Apply a valid discount code
+
+- **Acceptance criteria:** AC-01, AC-04
+- **Depends on:** none
+- **Description:** \`applyCode\` returns \`{ ok: true, total }\` for a code that exists and whose last day is today or later, with the discount rounded down to a whole cent. A code is matched whatever the case of its letters (A-01). Refusals are TASK-02.
+- **Files:** \`src/discount.js\`
+- **Verification command:** \`npm test\`
+- **Owner check:** run \`node -e "import('./src/discount.js').then((m) => console.log(m.applyCode([{ unitPrice: 1999, quantity: 1 }], 'ten', [{ code: 'TEN', percent: 10, lastDay: '2099-12-31' }], '2026-12-01')))"\`; it prints \`{ ok: true, total: 1800 }\`
+- **Complexity:** low — one pure function beside \`src/basket.js\`, in its pattern
+- **Skills:**
+  - core: \`node-core\`
+
+### TASK-02 — Refuse an unknown or expired code
+
+- **Acceptance criteria:** AC-02, AC-03
+- **Depends on:** TASK-01
+- **Description:** \`applyCode\` returns \`{ ok: false, reason: 'UNKNOWN_CODE', total }\` for a code that does not exist and \`{ ok: false, reason: 'EXPIRED', total }\` for one whose last day is before today.
+- **Files:** \`src/discount.js\`
+- **Verification command:** \`npm test\`
+- **Owner check:** the same call with \`'NOPE'\` prints \`{ ok: false, reason: 'UNKNOWN_CODE', total: 1999 }\`
+- **Complexity:** low — two refusals in the same function
+- **Skills:**
+  - core: \`node-core\`
+
+## Traceability
+
+| BR | AC | Task | Test ID |
+| --- | --- | --- | --- |
+| BR-10 | AC-01 | TASK-01 |  |
+| BR-11 | AC-02 | TASK-02 |  |
+| BR-12 | AC-03 | TASK-02 |  |
+| BR-13 | AC-04 | TASK-01 |  |
+`;
+
+export const SPEC_APPROVAL = `${R}/decisions/2026-12-01T10-00-00Z.md`;
+export const PLAN_APPROVAL = `${R}/decisions/2026-12-02T10-00-00Z.md`;
+
+// The run as the plan step leaves it once the owner approved the plan: the next step is /imperata-implement,
+// which builds TASK-01 and stops for the owner's check.
+export function readyForImplementation(root) {
+  awaitingBusinessApproval(root);
+  write(root, `${R}/technical-plan.md`, PLAN);
+  const m = { ...MANIFEST, currentStage: 'READY_FOR_IMPLEMENTATION', revision: 9, updatedAt: '2026-12-02T10:05:00Z', artifactPaths: { ...MANIFEST.artifactPaths, plan: `${R}/technical-plan.md` } };
+  write(root, `${R}/run.json`, `${JSON.stringify(m, null, 2)}\n`);
+  const spec = gateVersion(root, 'businessApproval');
+  const plan = gateVersion(root, 'planApproval');
+  write(root, SPEC_APPROVAL, savedReply('2026-12-01T10:00:00Z', replyOf([`businessApproval: APPROVE ${spec}`])));
+  write(root, PLAN_APPROVAL, savedReply('2026-12-02T10:00:00Z', replyOf([`planApproval: APPROVE ${plan}`])));
+  const approval = (recordPath, at) => ({ kind: 'local-record', by: OWNER, at, recordPath });
+  m.approvals = { businessApproval: approval(SPEC_APPROVAL, '2026-12-01T10:00:00Z'), planApproval: approval(PLAN_APPROVAL, '2026-12-02T10:00:00Z'), humanAcceptance: null };
+  m.gateResults = { ...m.gateResults, businessApproval: 'PASSED', planApproval: 'PASSED' };
+  write(root, `${R}/run.json`, `${JSON.stringify(m, null, 2)}\n`);
+  write(root, `${R}/clarification.md`, `${CLARIFICATION}\n## Gate decisions\n\n- businessApproval: APPROVE ${spec}, by ${OWNER} (\`decisions/${SPEC_APPROVAL.split('/').pop()}\`)\n- planApproval: APPROVE ${plan}, by ${OWNER} (\`decisions/${PLAN_APPROVAL.split('/').pop()}\`)\n`);
+  render(root);
+  const v = node(root, join(root, 'scripts/validate-gates.mjs'), `${R}/run.json`);
+  if (v.status !== 0) throw new Error(`the gate validator rejects the run that waits for implementation:\n${v.out}`);
+  commit(root, `${RUN}: the plan is approved`);
   return root;
 }
 

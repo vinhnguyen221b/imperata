@@ -227,7 +227,7 @@ Limits:
 
 ## Implementation task by task
 
-Implementation goes one task at a time, in the order the plan's `Depends on` gives. For each task:
+Implementation goes one task at a time, in the order the plan's `Depends on` gives, on the run's delivery branch `sdlc/<runId>/delivery` in both approval modes. After each delegation one call of `scripts/record-run.mjs` with `--task` and `--step` records the step and commits; it is refused on the main branch. For each task:
 
 1. The Developer implements the task: one task in one delegation.
 2. Once it is committed, the QA Engineer tests the criteria the task names, and the decisions of the plan in a security-sensitive area that it carries out. A task that names no criterion, such as a stack skill, has no such step.
