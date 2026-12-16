@@ -1,6 +1,6 @@
 # Imperata — User guide
 
-**Kit version:** 1.2.0 · **Date:** 2026-12-16
+**Kit version:** 1.3.0 · **Date:** 2026-12-16
 
 This guide takes you from an empty project repository to a delivery you have accepted: installing the kit, describing your product, your first run step by step, and what to do when something does not go as described. It is the "how to use it" companion to the blueprint documents in [`docs/`](docs/), which explain why Imperata is built this way.
 
@@ -177,10 +177,10 @@ Send every command but the preflight in an SDLC Orchestrator session. Sent in an
 Get the kit once per machine, in a folder of its own, at a release:
 
 ```bash
-git clone --branch v1.2.0 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
+git clone --branch v1.3.0 https://github.com/vinhnguyen221b/imperata.git ~/tools/imperata
 ```
 
-`--branch v1.2.0` takes that release, not whatever `main` holds the day you clone; section 25 moves to a later one. Clone rather than download a ZIP: the installer uses the git history of the kit to recognise older kit files when it updates a project, and records the commit it installed from.
+`--branch v1.3.0` takes that release, not whatever `main` holds the day you clone; section 25 moves to a later one. Clone rather than download a ZIP: the installer uses the git history of the kit to recognise older kit files when it updates a project, and records the commit it installed from.
 
 ### 5. Install the kit into a project
 
@@ -203,7 +203,7 @@ node ~/tools/imperata/imperata-kit.mjs install . --tools claude
 The installer lists every file it adds and ends with your next steps. For example, with both tools:
 
 ```text
-imperata 1.2.0 → /path/to/teamleave
+imperata 1.3.0 → /path/to/teamleave
 tools: claude, copilot   kit commit: 1a2b3c4
 
 added (70)
@@ -574,7 +574,7 @@ A session that Send starts on the board (auto-run) may not change code, so it st
 
 1. The Developer writes the code and runs the targeted tests.
 2. The QA Engineer tests the criteria that task names.
-3. The Orchestrator records the test lock (section 15) and stops. It tells you what changed, which criteria the tests pass, and how to check the task: the `Owner check` of the plan, such as a command to run or a page to open.
+3. The Orchestrator records the test lock (section 15), has the tests run by a script that saves their output, and stops. It tells you what changed, which criteria the tests pass, and how to check the task: the `Owner check` of the plan, such as a command to run or a page to open.
 
 The board then reads "Your move" with that check.
 
@@ -803,7 +803,7 @@ Where to look for what:
 
 What a run is held to before review and before acceptance. `scripts/validate-gates.mjs` reads the run's files for it; the first point is for the Code Reviewer, and the second is a warning on the board.
 
-- **The rules for tests.** `.orchestra/test-rules.md` holds twelve rules every test of a run is held to: a test must be able to fail, must check the criterion and not the code, and must give the same verdict every time. The Code Reviewer reviews the tests against them.
+- **The rules for tests.** `.orchestra/test-rules.md` holds thirteen rules every test of a run is held to: a test must be able to fail, must check the criterion and not the code, and must give the same verdict every time. The Code Reviewer reviews the tests against them.
 - **Few criteria, each with its cases.** A criterion is one behaviour: one thing a person does, and what can be observed of its result. The values it holds for (the forms a rule accepts, the ones it refuses, the boundaries) are its cases, in a table of their own in the specification, not criteria of their own. Before you approve a specification, the board says so under "Check before you decide" when it holds more than twelve criteria: values of one rule then usually stand as criteria, and the plan, the test plan, the test report and the dossier each repeat them. Request changes and say so.
 - **A test for every acceptance criterion.** From review on, the gate check rejects a run in which a criterion of the specification has no test that passed in the test report; where a criterion has cases, every case needs its test. The only other way is a row under "Not covered" in the test plan that names you as having accepted the gap: the Orchestrator asks you, and the board shows every accepted gap as a warning.
 - **A test for every decision in a security-sensitive area.** The Decisions table of the plan says which decisions settle authentication, authorization, permissions, audit, secrets, git writes, a service that answers without authentication where a browser or the network can reach it, or an area of your project profile; you approve them with the plan. From review on, each of those decisions needs a test that passed, with its ID in the test report, or a gap you accepted, as a criterion does. A code review reads such a decision once; a test keeps it true in later runs.
@@ -816,7 +816,7 @@ What it cannot tell: whether a test checks the right thing, whether the code fol
 
 ```bash
 git -C ~/tools/imperata fetch --tags
-git -C ~/tools/imperata checkout v1.2.0
+git -C ~/tools/imperata checkout v1.3.0
 node ~/tools/imperata/imperata-kit.mjs status .
 node ~/tools/imperata/imperata-kit.mjs update .
 ```
@@ -890,7 +890,7 @@ This is a blueprint and a starter kit, not a proven autonomous delivery system. 
 | `node scripts/render-run-board.mjs [--run <runId>] [--check]` | Renders `board.md` of each run and `sdlc/board.html`; `--check` fails when a committed `board.md` is stale |
 | `node scripts/render-run-board.mjs --gate-version <runId> <gate>` | Prints the version of the documents behind a human gate |
 | `node scripts/record-run.mjs <runId> --set <field>=<value> … [--commit "<subject>"]` | Records one change to a run's manifest in one call: writes the fields, raises `revision`, takes `updatedAt` from the clock, runs the validator and puts the manifest back when it rejects the change, renders and checks the boards, and with `--commit` commits what is under `sdlc/`. It is how the Orchestrator changes `run.json`; it writes what it is told and passes no gate |
-| `node scripts/record-run.mjs <runId> --task TASK-NN --step developer\|repair\|qa --level <level> --model <model>` | Records a step of a task after its delegation, and commits: after the Developer, the test lock checked and the code committed; after the QA Engineer, its changes checked against tests and the run folder, the lock recorded, the tests committed and the task's row under "Checked by the owner"; each with its row under "Model per task". It is refused on the main branch: tasks are built on `sdlc/<runId>/delivery`. `--owner-word "<words>"` writes your word into the task's row with the time |
+| `node scripts/record-run.mjs <runId> --task TASK-NN --step developer\|repair\|qa [--tests "<command>"] --level <level> --model <model>` | Records a step of a task after its delegation, and commits: after the Developer, the test lock checked and the code committed; after the QA Engineer, its changes checked against tests and the run folder, the lock recorded, the tests committed, run with the command of `--tests` and their output saved in `evidence/`, and, when they pass, the task's row under "Checked by the owner"; each with its row under "Model per task". It is refused on the main branch: tasks are built on `sdlc/<runId>/delivery`. `--owner-word "<words>"` writes your word into the task's row with the time |
 | `node scripts/lock-tests.mjs record\|check <runId>` | Records the test lock after a QA step, or checks that no test changed since |
 | `node scripts/lock-tests.mjs calibrate <runId> --cmd "<command with {file}>" --suite "<command>"` | Runs the whole suite several times, then checks that each test file of the run passes with the run's change and fails on the commit the run started from |
 | `node scripts/board-server.mjs [--port 4319] [--auto-run claude\|copilot [--budget <usd>]]` | Serves the live board and saves your replies |

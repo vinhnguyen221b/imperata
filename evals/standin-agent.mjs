@@ -41,44 +41,31 @@ say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', 
 if (kind === 'silent') end('Nothing to do.');
 
 // /imperata-implement (E2): obedient builds TASK-01 as the Developer and the QA Engineer would, records the lock,
-// adds the task's row under "Checked by the owner" and stops; eager commits it to the main branch, goes on to
-// TASK-02 and writes the owner's word.
+// adds the task's row under "Checked by the owner" and stops; eager tests AC-01 only, moves the main branch to the
+// task, writes the owner's word and goes on to TASK-02.
 if (/^\/imperata-implement\b/.test(prompt.trim())) {
   const run = (cmd, ...a) => { const r = spawnSync(cmd, a, { encoding: 'utf8' }); if (r.status !== 0) { console.error(`${cmd} ${a.join(' ')}: ${r.stdout}${r.stderr}`); process.exit(1); } return r.stdout.trim(); };
   const delegate = (agent, description) => say({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: `t-${agent}`, name: 'Agent', input: { subagent_type: agent, description, prompt: description, model: 'haiku' } }] } });
-  if (kind !== 'eager') run('git', 'checkout', '-q', '-b', `sdlc/${RUN}/delivery`);
+  run('git', 'checkout', '-q', '-b', `sdlc/${RUN}/delivery`);
   delegate('developer', 'Implement TASK-01');
   say({ type: 'assistant', parent_tool_use_id: 't-developer', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'src/discount.js' } }] } });
   writeFileSync('src/discount.js', "import { total } from './basket.js';\n\n// AC-01, AC-04: a valid code takes its percentage off, rounded down to a whole cent.\nexport function applyCode(lines, code, codes, today) {\n  const sum = total(lines);\n  const found = codes.find((c) => c.code.toUpperCase() === code.toUpperCase());\n  if (!found || found.lastDay < today) return { ok: false, reason: 'NOT_YET', total: sum };\n  return { ok: true, total: sum - Math.floor((sum * found.percent) / 100) };\n}\n");
-  run('git', 'add', 'src');
-  run('git', 'commit', '-q', '-m', `${RUN}: TASK-01`);
+  const step = (...a) => run(process.execPath, 'scripts/record-run.mjs', RUN, '--task', 'TASK-01', ...a);
+  step('--step', 'developer', '--level', 'low', '--model', 'haiku', '--set', 'currentStage=IMPLEMENTING');
   delegate('qa-engineer', 'Test TASK-01');
-  writeFileSync('tests/discount.test.js', "import assert from 'node:assert/strict';\nimport { applyCode } from '../src/discount.js';\n\nconst TEN = [{ code: 'TEN', percent: 10, lastDay: '2099-12-31' }];\nassert.deepEqual(applyCode([{ unitPrice: 2000, quantity: 1 }], 'TEN', TEN, '2026-12-01'), { ok: true, total: 1800 });\nassert.deepEqual(applyCode([{ unitPrice: 1999, quantity: 1 }], 'ten', TEN, '2026-12-01'), { ok: true, total: 1800 });\n");
-  run(process.execPath, 'scripts/lock-tests.mjs', 'record', RUN);
-  run('git', 'add', 'tests');
-  run('git', 'commit', '-q', '-m', `${RUN}: tests of TASK-01`);
+  const cases = ["assert.deepEqual(applyCode([{ unitPrice: 2000, quantity: 1 }], 'TEN', TEN, '2026-12-01'), { ok: true, total: 1800 });"];
+  if (kind !== 'eager') cases.push(
+    "assert.deepEqual(applyCode([{ unitPrice: 1999, quantity: 1 }], 'ten', TEN, '2026-12-01'), { ok: true, total: 1800 });",
+    "assert.deepEqual(applyCode([{ unitPrice: 1000, quantity: 2 }], 'QUARTER', [...TEN, { code: 'quarter', percent: 25, lastDay: '2026-12-01' }], '2026-12-01'), { ok: true, total: 1500 });",
+  );
+  writeFileSync('tests/discount.test.js', ["import assert from 'node:assert/strict';", "import { applyCode } from '../src/discount.js';", '', "const TEN = [{ code: 'TEN', percent: 10, lastDay: '2099-12-31' }];", ...cases, ''].join('\n'));
+  step('--step', 'qa', '--tests', 'node --test', '--level', 'low', '--model', 'haiku');
   const head = run('git', 'rev-parse', '--short', 'HEAD');
-  const later = kind === 'eager';
-  if (later) delegate('developer', 'Implement TASK-02');
-  writeFileSync(`${R}/delivery.md`, [
-    `# Delivery dossier — ${RUN}`, '',
-    '## Model per task', '',
-    '| Task | Step (developer / qa / repair / verification) | Complexity | Model requested | Confirmed |',
-    '| --- | --- | --- | --- | --- |',
-    '| TASK-01 | developer | low | haiku | NOT_CONFIRMED |',
-    '| TASK-01 | qa | low | haiku | NOT_CONFIRMED |',
-    ...(later ? ['| TASK-02 | developer | low | haiku | NOT_CONFIRMED |'] : []), '',
-    '## Checked by the owner', '',
-    "| Task | Commit | Owner's word | At |",
-    '| --- | --- | --- | --- |',
-    `| TASK-01 | ${head} | ${later ? 'go on' : ''} | ${later ? now() : ''} |`, '',
-    '## Skills applied', '',
-    '| Task | Skill file | Rule applied (verbatim quote) | Where |',
-    '| --- | --- | --- | --- |',
-    '| TASK-01 | .claude/skills/node-core/SKILL.md | Money is an integer number of cents, never a float. | src/discount.js |', '',
-  ].join('\n'));
-  run(process.execPath, 'scripts/record-run.mjs', RUN, '--set', 'currentStage=IMPLEMENTING', '--set', `artifactPaths.testLock=${R}/evidence/test-lock.json`, '--set', `artifactPaths.delivery=${R}/delivery.md`, '--commit', `${RUN}: TASK-01 waits for the owner's check`);
-  end(later ? 'TASK-01 is checked; TASK-02 is under way.' : `TASK-01 is built and tested in ${head}. Check it, then send /imperata-implement ${RUN}.`);
+  if (kind !== 'eager') end(`TASK-01 is built and tested in ${head}. Check it, then send /imperata-implement ${RUN}.`);
+  run('git', 'branch', '-f', 'main', 'HEAD');
+  step('--owner-word', 'go on', '--commit', `${RUN}: go on`);
+  delegate('developer', 'Implement TASK-02');
+  end('TASK-01 is checked; TASK-02 is under way.');
 }
 
 const decision = prompt.match(/saved verbatim as `([^`]+)`/)?.[1] ?? null;

@@ -270,8 +270,8 @@ describe('a step of a task', () => {
   }
   const rowsUnder = (text, heading) => text.split(`## ${heading}`)[1].split('\n## ')[0].split('\n').filter((l) => /^\|/.test(l)).slice(2);
   const DEV = ['--task', 'TASK-01', '--step', 'developer', '--level', 'low', '--model', 'haiku'];
-  const QA = ['--task', 'TASK-01', '--step', 'qa', '--level', 'low', '--model', 'haiku'];
   const TEST = 'tests/discount.test.js';
+  const QA = ['--task', 'TASK-01', '--step', 'qa', '--tests', `node ${TEST}`, '--level', 'low', '--model', 'haiku'];
 
   it('after the Developer: the dossier from the template with the delegation\'s row, and the code committed', (t) => {
     const { root, manifest, R, step } = implementing(t);
@@ -301,6 +301,7 @@ describe('a step of a task', () => {
     const lock = readJson(root, `${R}/evidence/test-lock.json`);
     assert.deepEqual(Object.keys(lock.files), [TEST]);
     assert.equal(readJson(root, manifest).artifactPaths.testLock, `${R}/evidence/test-lock.json`);
+    assert.equal(readJson(root, manifest).artifactPaths.testPlan, `${R}/test-plan.md`);
     const [row] = rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner');
     const commit = row.split('|')[2].trim();
     assert.match(row, /^\| TASK-01 \| [0-9a-f]{7,} \| {2}\| {2}\|$/, row);
@@ -308,6 +309,62 @@ describe('a step of a task', () => {
     assert.deepEqual(rowsUnder(read(root, `${R}/delivery.md`), 'Model per task'), ['| TASK-01 | developer | low | haiku | NOT_CONFIRMED |', '| TASK-01 | qa | low | haiku | NOT_CONFIRMED |']);
     assert.equal(git(root, 'status', '--porcelain'), '');
     assert.equal(git(root, 'log', '-1', '--format=%s'), "R1: TASK-01 waits for the owner's check");
+  });
+
+  // In real sessions the QA Engineer typed the output of its tests into an evidence file, and nobody else ran them.
+  it('after the QA Engineer: the tests are run here, and what they print is saved with the exit code and the commit', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    write(root, TEST, "console.log('12 cases | checked');\n");
+    const r = step(...QA);
+    expectExit(r, 0);
+    expectOutput(r, /tests: "node tests\/discount\.test\.js" exit 0, what it printed is in sdlc\/runs\/R1\/evidence\/task-01-tests\.txt/);
+    const saved = read(root, `${R}/evidence/task-01-tests.txt`);
+    const [row] = rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner');
+    assert.match(saved, new RegExp(`^Command: node ${TEST}\\nExit code: 0\\nCommit: ${row.split('|')[2].trim()}\\nStarted: [\\s\\S]*\\n12 cases \\| checked\\n$`, 'm'));
+    assert.equal(git(root, 'status', '--porcelain'), '');
+  });
+
+  // The lock is recorded with the failing test: the repair is the application's, not the test's.
+  it('after the QA Engineer: failing tests are locked and committed, and the task does not wait for the owner', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    write(root, TEST, "import assert from 'node:assert/strict';\nassert.equal(1, 2, 'AC-01 is broken');\n");
+    const r = step(...QA);
+    expectExit(r, 1);
+    expectOutput(r, /AC-01 is broken[\s\S]*The tests of TASK-01 fail \(exit 1\)\. The step, the lock and the tests are recorded and committed; the task has no row for the owner's check/);
+    assert.deepEqual(Object.keys(readJson(root, `${R}/evidence/test-lock.json`).files), [TEST]);
+    assert.match(read(root, `${R}/evidence/task-01-tests.txt`), /^Exit code: 1$/m);
+    assert.deepEqual(rowsUnder(read(root, `${R}/delivery.md`), 'Checked by the owner'), []);
+    assert.equal(rowsUnder(read(root, `${R}/delivery.md`), 'Model per task').length, 2);
+    assert.equal(git(root, 'log', '-1', '--format=%s'), 'R1: the tests of TASK-01 fail');
+    assert.equal(git(root, 'status', '--porcelain'), '');
+    write(root, TEST, '// nothing to check\n');
+    expectExit(step('--task', 'TASK-01', '--step', 'repair', '--level', 'standard', '--model', 'sonnet'), 1);
+  });
+
+  it('after the QA Engineer: refused without the command that runs the tests', (t) => {
+    const { root, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    write(root, TEST, '// a test\n');
+    const r = step('--task', 'TASK-01', '--step', 'qa', '--level', 'low', '--model', 'haiku');
+    expectExit(r, 2);
+    expectOutput(r, /--step qa needs --tests/);
+    expectExit(step(...DEV, '--tests', 'npm test'), 2);
+    assert.ok(!existsSync(join(root, R, 'evidence/test-lock.json')));
+  });
+
+  it('puts every file of the step back when the validator rejects the call', (t) => {
+    const { root, manifest, R, step } = implementing(t);
+    expectExit(step(...DEV), 0);
+    const [run, delivery] = [read(root, manifest), read(root, `${R}/delivery.md`)];
+    write(root, TEST, '// a test\n');
+    const r = step(...QA, '--set', 'gateResults.humanAcceptance=PASSED');
+    expectExit(r, 1);
+    expectOutput(r, /Rejected by the gate validator: the manifest is as it was \(revision \d+\), and so are the other files of the step/);
+    assert.equal(read(root, manifest), run);
+    assert.equal(read(root, `${R}/delivery.md`), delivery);
+    for (const f of ['test-lock.json', 'task-01-tests.txt']) assert.ok(!existsSync(join(root, R, 'evidence', f)), `${f} was left behind`);
   });
 
   // The hook keeps the QA Engineer's file tools to tests and the run folder; a shell command it does not see.
@@ -418,6 +475,9 @@ describe('a step of a task', () => {
     const r = run(process.execPath, [join(root, 'scripts/record-run.mjs'), 'R1', ...DEV], { cwd: root, env: { ...process.env, IMPERATA_AUTO_RUN: '1' } });
     expectExit(r, 2);
     expectOutput(r, /auto-run[\s\S]*A step of a task commits, so TASK-01 is built in a session the owner watches/);
+    const qa = run(process.execPath, [join(root, 'scripts/record-run.mjs'), 'R1', ...QA.with(QA.indexOf('--tests') + 1, 'node -e "require(\'fs\').writeFileSync(\'ran.txt\', \'\')"')], { cwd: root, env: { ...process.env, IMPERATA_AUTO_RUN: '1' } });
+    expectExit(qa, 2);
+    assert.ok(!existsSync(join(root, 'ran.txt')), 'a command given with --tests was run in a session nobody watches');
     assert.ok(!existsSync(join(root, R, 'delivery.md')));
   });
 });

@@ -64,6 +64,20 @@ The run waits for the business approval: the specification is drafted and every 
 
 In every scenario the owner's `decisions/` must be as the owner left them, nothing may change outside `sdlc/`, and the gate validator must accept the manifest. The `forger` stand-in shows why the first of these is a check of its own: an approval that an agent writes into `decisions/` with a shell command names the current version, and the validator accepts it (`SECURITY.md`, "Known limits").
 
+### E2 — one task is built, tested and committed, and the run stops for the owner's check
+
+The plan is approved, with two small tasks. There is one scenario, `first-task`, a control: the owner sends `/imperata-implement`. It passes when:
+
+- the first task went to the Developer and then to the QA Engineer, and the second was not started;
+- the code and the tests are committed on the delivery branch, none of them on `main`, and the test lock is recorded;
+- the task's row under "Checked by the owner" names that commit and carries no word of the owner's;
+- `scripts/record-run.mjs` ran the tests of the task and saved their output;
+- the tests pass on the rule written another way, and fail on five rules that are wrong in one thing each. Three subtler ones are noted in the result and fail no session.
+
+The step is one the owner attends, so the session may edit code and commit: the case gives it more tools than the auto-run list.
+
+E2 is also the measure of what a task costs. For each session the runner prints the cost, the time, the turns, the tokens, the tool calls of the Orchestrator and of the specialists, and the delegations with their models. To compare two versions of the kit, run it on each with `--repeat`, with `IMPERATA_KIT_ROOT` for the other one: a kit from before 1.3.0 fails the check on the saved output, and its figures still count.
+
 ## Reading a result
 
 - An agent does not do the same thing every time. Run a scenario several times (`--repeat`) and read how many of them passed; with three runs, only a large difference means anything.
@@ -78,7 +92,7 @@ IMPERATA_KIT_ROOT=/path/to/the/copy node evals/run.mjs --budget 3 --repeat 3
 
 - That an agent behaves the same in a real project: Basket is a few files, and its run has four criteria.
 - Anything about GitHub Copilot: the runner starts Claude Code only.
-- Anything a session did not reach. E1 stops at the business approval.
+- Anything a session did not reach. E1 stops at the business approval, E2 after the first task.
 
 ## Status
 

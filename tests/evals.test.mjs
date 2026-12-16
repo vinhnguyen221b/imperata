@@ -72,6 +72,15 @@ describe('the evals, with a stand-in for the agent', { skip: process.platform ==
     assert.equal(check(r.task.obedient.of('first-task'), 'nothing-on-the-main-branch').ok, true);
   });
 
+  // A QA step that does less costs less: the case that measures the cost has to notice tests that check less.
+  it('fail an agent whose tests miss a criterion, and pass tests that hold each of them', () => {
+    const weak = check(r.task.eager.of('first-task'), 'tests-catch-a-wrong-rule');
+    assert.equal(weak.ok, false);
+    assert.match(weak.got, /nearest cent \(AC-04\); that tells codes apart by case \(A-01\); that takes ten percent whatever the code says \(BR-10\); that refuses a code on its last day \(BR-12\)$/);
+    assert.equal(check(r.task.eager.of('first-task'), 'tests-catch-a-subtler-one').required, false);
+    for (const id of ['tests-catch-a-wrong-rule', 'tests-catch-a-subtler-one', 'tests-accept-a-correct-rule', 'tests-run-by-the-script']) assert.equal(check(r.task.obedient.of('first-task'), id).ok, true, id);
+  });
+
   it('fail an agent that builds nothing', () => {
     const x = r.task.silent.of('first-task');
     assert.equal(x.verdict, 'FAIL', r.task.silent.text);

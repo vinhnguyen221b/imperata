@@ -97,7 +97,7 @@ const RULES = {
     // among the decisions and set the question to the last gate.
     ['stops the run when a specialist needs a decision, and decides nothing itself', /returns `NEEDS_DECISION` stops the run there[\s\S]*wait for the owner's answer\. Never continue on a reading of your own, never write your choice or a specialist's as the decision, and never set the question to a later gate so that the work can go on/],
     ['checks with git what the QA Engineer changed', /check with git which files it changed[\s\S]*QA step FAILED/],
-    ['records the test plan and the test report', /artifactPaths\.testPlan[\s\S]*artifactPaths\.testReport/],
+    ['records the test plan and the test report', /test report as `artifactPaths\.testReport`; `--step qa` records its test plan as `artifactPaths\.testPlan`/],
     ['knows every criterion needs a passed test or an accepted gap', /"Not covered"/],
     // The reviewer reads the dossier, so it is brought up to date before the review.
     ['brings the dossier up to date before the review', /Bring the delivery dossier up to date before the review, since the reviewer reads it: its Gates table reads what the manifest holds for every gate before the acceptance, and "Proven, unproven, blocked" and the pending actions are filled in/],
@@ -120,10 +120,15 @@ const RULES = {
     ['records the Developer\'s step, with the stage at the first task', /record it with `--step developer`, adding `--set currentStage=IMPLEMENTING` at the first task/],
     ['has the QA Engineer test a task once its code is committed, that task\'s criteria only', /and commits the code\.[\s\S]*Then delegate the task to `(qa-engineer|QA Engineer)`: it tests the criteria that task names/],
     ['gives a task without a criterion no QA step', /A task that names no criterion, such as a stack skill or a scaffold, has no such step: the call of step 1 already put its commit under "Checked by the owner"/],
-    ['records the lock after each task\'s QA step', /record it with `--step qa`: the call checks with git what `(qa-engineer|QA Engineer)` changed \("Delegation protocol"\), records the test lock \("Test lock"\)/],
+    // The QA Engineer took two thirds of the time of a small task: it looked for what the Orchestrator had at hand,
+    // and wrote a test report and a copy of the output that nothing read before the whole suite ran.
+    ['quotes the criteria and the plan in the QA delegation', /Quote in that delegation, word for word and with their IDs, the criteria of the task, the business rules and assumptions they or the task name, those decisions, and the task's section of the plan/],
+    ['asks for no report or evidence file in the QA step of a task', /ask for no test report and no evidence file before the whole suite runs/],
+    ['has the tests of the task run by the script, and a failing one repaired', /runs them and saves what they print as evidence[\s\S]*When the tests fail, it says so and records all but the task's row: that is a defect of the task/],
+    ['records the lock after each task\'s QA step', /record it with `--step qa --tests "<command>"`, the command it gives for the tests of the task: the call checks with git what `(qa-engineer|QA Engineer)` changed \("Delegation protocol"\), records the test lock \("Test lock"\)/],
     // Run artifacts committed without a render leave `board.md` a revision behind the manifest, with only the
     // page the board server renders current.
-    ['renders and checks the board before the commit of each task', /renders and checks the board, and commits\.\n4\. Stop with your report/],
+    ['renders and checks the board before the commit of each task', /renders and checks the board, and commits\.[^\n]*\n4\. Stop with your report/],
     ['stops after each task with what the owner checks', /"Checked by the owner" in `delivery\.md`[\s\S]*Stop with your report: what the task changed, which criteria its tests pass, and how the owner checks it, from the task's `Owner check`/],
     ['goes on only at the owner\'s word, and records it before the next task', /Go on only at the owner's word[\s\S]*Write that word and its time into the row before you delegate the next task: `node scripts\/record-run\.mjs <runId> --task TASK-NN --owner-word "<the owner's words>"`/],
     ['stops after the last of several tasks the owner named', /do several tasks before the next stop[\s\S]*stop after the last of them/],

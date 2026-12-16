@@ -643,6 +643,9 @@ describe('the two layers', () => {
       assert.match(qa, /the Orchestrator delegates one task to you at a time, after the Developer has implemented it\. Test the criteria that task names/, `${name}: the QA Engineer is not told that it tests one task at a time`);
       assert.match(qa, /Write no implementation of the application to try them against, in the repository or outside it, and write no file outside the repository/, `${name}: the QA Engineer may write the application a second time`);
       assert.match(qa, /If the code a test needs does not exist yet, return `BLOCKED`; no test is written before the code it tests, except to reproduce a bug/, `${name}: the QA Engineer may write a test before its code`);
+      assert.match(qa, /The step of a task leaves its tests, its rows in the test plan and your return, and nothing else[\s\S]*Write no test report and no file that holds the output of a command/, `${name}: the QA Engineer may write a report for each task`);
+      assert.match(qa, /test the rule behind each example as well as the example \(rule 6 of `\.orchestra\/test-rules\.md`\)/, `${name}: the QA Engineer may test the quoted example alone`);
+      assert.match(qa, /for a task, the one command that runs its tests/, `${name}: the QA Engineer does not return the command the script runs`);
       const developer = text(file('developer'));
       assert.match(developer, /implement the task you are delegated and no other/, `${name}: the Developer may take several tasks at once`);
       assert.match(developer, /In a later task or a repair, do not change, delete, rename, skip or weaken a locked test/, `${name}: the Developer may change a locked test in a later task`);
@@ -733,6 +736,9 @@ describe('the two layers', () => {
     assert.match(text('starter/.orchestra/templates/test-report.template.md'), /Where a criterion has cases it names the cases, one \(`AC-03\.2`\) or a range \(`AC-03\.1\.\.AC-03\.4`\): a test over a table of cases is one row/, 'the test report template does not say how a row names cases');
     assert.match(text('starter/.orchestra/templates/technical-plan.template.md'), /where it carries out only some cases of a criterion, it names those cases \(`AC-03\.1\.\.AC-03\.4`\)/, 'the plan template does not say how a task names cases');
     const rules = text('starter/.orchestra/test-rules.md');
+    // Two real sessions tested the figures of the criteria and nothing else: a rule with "10 percent" written into it passed.
+    assert.match(rules, /\n6\. \*\*It fails on code that holds only the example\.\*\*[^\n]*at least one test uses another value than the example, one that changes the expected result/, 'the rules for tests accept a test of the example alone');
+    assert.equal(rules.match(/^\d+\. \*\*/gm).length, 13, 'the guides say that there are thirteen rules for tests');
     assert.match(rules, /A test over the cases of one criterion counts as one test, when each case runs and fails by itself and its failure names the case/, 'the rules for tests do not say when a test over cases is one test');
     assert.match(rules, /when an accepted criterion, or a case of one, has no test and no accepted gap/, 'the rules for tests do not hold a case to a test');
     for (const [name, file] of LAYERS) {

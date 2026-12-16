@@ -1,6 +1,6 @@
 # Test report — <runId>
 
-Every row comes from a command that was really run. A test that was not run stays `NOT_RUN`.
+Written when the whole suite runs, after the last task. Every row comes from a command that was really run. A test that was not run stays `NOT_RUN`.
 
 ## Runs
 

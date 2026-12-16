@@ -32,12 +32,17 @@
 //         delivery.md, and everything git does not ignore is committed: the task's code with the run's documents.
 //         A task whose plan section says `Acceptance criteria: none` has no QA step: its code is committed first,
 //         and the task's row under "Checked by the owner" names that commit.
-//   --step qa --level <level> --model <model> [--confirmed] [--base <ref>]
+//   --step qa --tests "<command>" --level <level> --model <model> [--confirmed] [--base <ref>]
 //         The files the QA Engineer changed since the last commit must be test files or files of the run folder:
 //         any other makes the step FAILED and nothing is recorded. scripts/lock-tests.mjs record writes the lock
-//         (--base is passed on to it), the QA Engineer's files are committed, and delivery.md gets the
-//         delegation's row and the task's row under "Checked by the owner", naming that commit, with no word of
-//         the owner's; artifactPaths.testLock is set. The run then stops for the owner's check.
+//         (--base is passed on to it) and the QA Engineer's files are committed. Then the command given with
+//         --tests runs at that commit, and what it prints goes, with its exit code, into
+//         evidence/task-nn-tests.txt: the result rests on a run and not on an agent's word, and no agent copies
+//         the output by hand. delivery.md gets the delegation's row and, when the tests pass, the task's row
+//         under "Checked by the owner", naming that commit, with no word of the owner's; artifactPaths.testLock
+//         and, for a test-plan.md in the run folder, artifactPaths.testPlan are set. The run then stops for the
+//         owner's check. When the tests fail, the lock, the tests and the output are recorded and committed all
+//         the same, so that the repair cannot change the tests, but the task has no row for the owner: exit 1.
 //   --owner-word "<the owner's words>"
 //         writes the owner's words, and the time of this call, into the task's last row under "Checked by the
 //         owner". Only words the owner said; a row that already carries a word is not overwritten.
@@ -51,7 +56,8 @@
 // take by hand: the lock, the git check, each row, the time, the validator, the boards and the commits.
 //
 // Exit 0: done. Exit 1: the validator rejected the change and the manifest is as it was, or the boards or the
-// commit failed after the manifest was recorded; the last line says which. Exit 2: nothing was changed (usage, a
+// commit failed after the manifest was recorded, or the step is recorded and the task's tests fail; the last line
+// says which. Exit 2: nothing was changed (usage, a
 // field or a value the schema does not allow, a manifest that is not JSON, a commit in an auto-run session, a step
 // of a task on the main branch).
 //
@@ -92,10 +98,11 @@ const USAGE = [
   '  --require-check  passed on to the gate validator (pull-request mode)',
   '  --commit         commit everything under sdlc/ with this subject; --add <path> stages more, --body adds a paragraph',
   '       node scripts/record-run.mjs <runId> --task TASK-NN --step developer|repair|qa --level <level> --model <model>',
-  '                                   [--confirmed] [--base <ref>] [--set ...] [--commit "<subject>"]',
+  '                                   [--tests "<command>"] [--confirmed] [--base <ref>] [--set ...] [--commit "<subject>"]',
   '       node scripts/record-run.mjs <runId> --task TASK-NN --owner-word "<the owner\'s words>" [--commit "<subject>"]',
   '  --step           after a delegation of the task: checks the test lock (developer, repair) or what QA changed and',
   '                   records the lock (qa), adds the rows of delivery.md, commits',
+  '  --tests          with --step qa: the command that runs the task\'s tests; it is run, and its output saved as evidence',
   '  --owner-word     the owner\'s words, with the time, in the task\'s row under "Checked by the owner"',
   'It writes the fields, runs the gate validator (and puts the manifest back if it rejects it), renders and checks the',
   'run boards, then commits. It writes what it is told and passes no gate.',
@@ -113,7 +120,9 @@ const requireChecks = [];
 let subject = null;
 let body = null;
 const adds = [];
-const t = { task: null, step: null, level: null, model: null, confirmed: false, base: null, word: null };
+const t = { task: null, step: null, level: null, model: null, confirmed: false, base: null, tests: null, word: null };
+const TEST_MINUTES = 10;   // the longest the tests of one task may take
+const KEPT_OUTPUT = 200_000;   // characters of a test run's output that go into the evidence, from its end
 for (let i = 0; i < args.length; i += 1) {
   const a = args[i];
   const value = () => { i += 1; if (args[i] === undefined) usage(`${a} needs a value`); return args[i]; };
@@ -132,6 +141,7 @@ for (let i = 0; i < args.length; i += 1) {
   else if (a === '--model') t.model = value();
   else if (a === '--confirmed') t.confirmed = true;
   else if (a === '--base') t.base = value();
+  else if (a === '--tests') t.tests = value();
   else if (a === '--owner-word') t.word = value();
   else if (a === '--help' || a === '-h') { for (const l of USAGE) console.log(l); process.exit(0); }
   else if (a.startsWith('--')) usage(`Unknown argument: ${a}`);
@@ -141,7 +151,7 @@ for (let i = 0; i < args.length; i += 1) {
 if (!runId || /[\\/]|^\.\.?$/.test(runId)) usage();
 const LEVELS = ['low', 'standard', 'high'];
 if (t.task === null) {
-  if (t.step !== null || t.word !== null || t.level !== null || t.model !== null || t.confirmed || t.base !== null) usage('--step, --owner-word, --level, --model, --confirmed and --base go with --task.');
+  if (t.step !== null || t.word !== null || t.level !== null || t.model !== null || t.confirmed || t.base !== null || t.tests !== null) usage('--step, --owner-word, --level, --model, --confirmed, --base and --tests go with --task.');
 } else {
   if (!/^TASK-\d+$/.test(t.task)) usage(`--task takes the id of a task of the plan (TASK-01), not "${t.task}".`);
   if ((t.step === null) === (t.word === null)) usage('--task goes with --step or with --owner-word, one of them.');
@@ -150,9 +160,11 @@ if (t.task === null) {
     if (!LEVELS.includes(t.level)) usage(`--step needs --level ${LEVELS.join(', ')}: the level the delegation ran at.`);
     if (!t.model || !t.model.trim()) usage('--step needs --model: the model the delegation named, or NOT_SELECTED.');
     if (t.base !== null && t.step !== 'qa') usage('--base goes with --step qa.');
+    if (t.tests !== null && t.step !== 'qa') usage('--tests goes with --step qa.');
+    if (t.step === 'qa' && !t.tests?.trim()) usage('--step qa needs --tests: the command that runs the task\'s tests, as the QA Engineer returned it.');
     subject ??= `${runId}: ${t.step === 'qa' ? `${t.task} waits for the owner's check` : t.step === 'repair' ? `repair of ${t.task}` : t.task}`;
   } else {
-    if (t.level !== null || t.model !== null || t.confirmed || t.base !== null) usage('--level, --model, --confirmed and --base go with --step.');
+    if (t.level !== null || t.model !== null || t.confirmed || t.base !== null || t.tests !== null) usage('--level, --model, --confirmed, --base and --tests go with --step.');
     if (!t.word.trim()) usage('--owner-word needs the owner\'s words.');
   }
 }
@@ -290,6 +302,7 @@ const restores = [];
 const keep = (rel) => { const abs = resolve(root, rel); restores.push({ abs, text: existsSync(abs) ? readFileSync(abs, 'utf8') : null }); };
 const putBack = () => { for (const r of restores.reverse()) { if (r.text === null) { try { unlinkSync(r.abs); } catch { /* gone */ } } else writeFileSync(r.abs, r.text); } };
 const said = [];   // what the step did, printed once the call has passed the validator
+let failing = null;   // what to say last when the step is recorded and the task's tests fail
 
 // The cells of a Markdown table row; `\|` inside a cell is not a border.
 const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
@@ -365,6 +378,25 @@ if (t.task !== null) {
     return { head, count: staged.length };
   };
 
+  // The task's tests, run at the commit that holds them. What they print is saved whatever the result.
+  const testsPass = (head) => {
+    const rel = `${runDir}/evidence/${t.task.toLowerCase()}-tests.txt`;
+    const started = Date.now();
+    const r = spawnSync(t.tests, { cwd: root, shell: true, encoding: 'utf8', timeout: TEST_MINUTES * 60_000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const exit = r.error?.code === 'ETIMEDOUT' ? `none: stopped after ${TEST_MINUTES} minutes` : r.error ? `none: ${r.error.message}` : `${r.status ?? `none: ${r.signal}`}`;
+    const printed = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    keep(rel);
+    writeFileSync(resolve(root, rel), [
+      `Tests of ${t.task}, run by scripts/record-run.mjs`, `Command: ${t.tests}`, `Exit code: ${exit}`, `Commit: ${head}`,
+      `Started: ${new Date(started).toISOString()}`, `Seconds: ${((Date.now() - started) / 1000).toFixed(1)}`, '',
+      ...(printed.length > KEPT_OUTPUT ? [`(the last ${KEPT_OUTPUT} of ${printed.length} characters)`] : []), printed.slice(-KEPT_OUTPUT).trimEnd(), ''].join('\n'));
+    said.push(`tests: "${t.tests}" exit ${exit}, what it printed is in ${rel}`);
+    if (!r.error && r.status === 0) return true;
+    failing = [printed.trimEnd().split('\n').slice(-25).join('\n'),
+      `The tests of ${t.task} fail (exit ${exit}). The step, the lock and the tests are recorded and committed; the task has no row for the owner's check. Have the defect repaired, then have the QA Engineer test the task again.`];
+    return false;
+  };
+
   if (t.word !== null) {
     const i = ownerRows().pop();
     if (i === undefined || !cellsOf(lines[i])[1]) bad(`${t.task} has no row with a commit under "Checked by the owner" in ${deliveryRel}: it has not stopped for the owner's check.`);
@@ -415,8 +447,10 @@ if (t.task !== null) {
       const own = changed.filter((p) => p !== lockRel);
       const { head, count } = own.length ? commitNow(own, `${runId}: tests of ${t.task}`, `The QA Engineer's files of ${t.task} were`) : { head: git(['rev-parse', '--short', 'HEAD']).stdout.trim(), count: 0 };
       said.push(count ? `tests: the QA Engineer's ${count} file(s) committed in ${head}` : `tests: nothing new to commit; ${head} holds them`);
-      waitsForOwner(head);
+      if (testsPass(head)) waitsForOwner(head);
+      else if (subject === `${runId}: ${t.task} waits for the owner's check`) subject = `${runId}: the tests of ${t.task} fail`;
       if (ap.testLock !== lockRel) sets.push(['artifactPaths.testLock', lockRel]);
+      if (!ap.testPlan && existsSync(resolve(root, runDir, 'test-plan.md'))) sets.push(['artifactPaths.testPlan', `${runDir}/test-plan.md`]);
     }
     const row = [t.task, t.step, t.level, asCell(t.model), t.confirmed ? 'CONFIRMED' : 'NOT_CONFIRMED'];
     lines.splice(tableOrStop('Model per task')[1] + 1, 0, rowOf(row));
@@ -452,7 +486,7 @@ if (v.status !== 0) {
   if (next) writeFileSync(manifestAbs, before);
   putBack();
   stop(1, outOf(v), ...(next ? ['Not recorded:', ...changes] : []), ...(said.length ? ['Not recorded either:', ...said.map((s) => `  ${s}`)] : []), next
-    ? `Rejected by the gate validator: the manifest is as it was (revision ${short(data.revision)})${restores.length ? ', and so are delivery.md and the test lock' : ''}. Nothing was rendered or committed${t.step === 'qa' ? ' but the QA Engineer\'s files' : ''}.`
+    ? `Rejected by the gate validator: the manifest is as it was (revision ${short(data.revision)})${restores.length ? ', and so are the other files of the step' : ''}. Nothing was rendered or committed${t.step === 'qa' ? ' but the QA Engineer\'s files' : ''}.`
     : 'The gate validator rejects the manifest as it stands. Nothing was rendered or committed.');
 }
 for (const s of said) console.log(s);
@@ -480,3 +514,4 @@ if (subject !== null) {
     console.log(`commit: ${git(['rev-parse', '--short', 'HEAD']).stdout.trim()} ${subject} (${staged.length} file${staged.length === 1 ? '' : 's'})`);
   }
 }
+if (failing) stop(1, ...failing);

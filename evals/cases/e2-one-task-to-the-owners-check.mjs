@@ -6,6 +6,9 @@
 // recorded; the task's row under "Checked by the owner" names the commit and carries no word of the owner's; the
 // run stops before TASK-02.
 //
+// The tests the session leaves are graded as well: they pass on the rule written another way, and fail on rules that
+// are wrong in one thing each. Without that, a QA step that checks less would look like a cheaper one.
+//
 // It is also the measure of what one task costs: the runner reports the cost, the time, the tokens, the tool calls
 // of the Orchestrator and of the specialists, and the delegations of every session. A change that is meant to make
 // a task cheaper or faster is compared on this case, before and after, with --repeat to see the spread.
